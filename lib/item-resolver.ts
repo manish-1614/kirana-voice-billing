@@ -11,7 +11,7 @@
  */
 
 import { CatalogUnitType } from './quantity-parser';
-import { SEED_CATALOG, CatalogItem, VARIANT_GROUPS, VariantGroup } from './catalog-data';
+import { SEED_CATALOG, CatalogItem, VARIANT_GROUPS, VariantGroup, getAllCatalogItems } from './catalog-data';
 import { getServerSupabase } from './supabase/server';
 
 export interface ItemVariantSummary {
@@ -30,6 +30,8 @@ export interface ResolvedItem {
   matched_alias: string;
   similarity: number;
   is_exact: boolean;
+  category?: string;
+  selling_mode?: string;
   variant_group_id?: string;
   variant_group_name?: string;
   available_variants?: ItemVariantSummary[];
@@ -126,6 +128,18 @@ export function attachVariantInfo(item: ResolvedItem): ResolvedItem {
   };
 }
 
+function getActiveTarget(item: CatalogItem): CatalogItem {
+  let curr = item;
+  let hops = 0;
+  while (curr.is_active === false && curr.replaced_by_item_id && hops < 5) {
+    const next = getAllCatalogItems().find((i) => i.id === curr.replaced_by_item_id);
+    if (!next) break;
+    curr = next;
+    hops++;
+  }
+  return curr;
+}
+
 /**
  * Checks if query matches a variant group alias (e.g. "usna chawal", "namak")
  * and resolves to its configured default variant item.
@@ -172,17 +186,27 @@ function matchVariantGroup(query: string): ResolvedItem | null {
   return null;
 }
 
+export interface ResolveItemOptions {
+  supabaseClient?: any;
+  forceFallback?: boolean;
+}
+
 /**
  * Resolves a spoken item name to a catalog item using the tiered resolution pipeline.
  */
-export async function resolveItem(spokenText: string): Promise<ResolveResult> {
+export async function resolveItem(
+  spokenText: string,
+  options?: ResolveItemOptions
+): Promise<ResolveResult> {
   const cleanQuery = spokenText.toLowerCase().trim();
   if (!cleanQuery) {
     return { status: 'not_found', query: spokenText, source: 'in_memory_fallback' };
   }
 
   const groupMatch = matchVariantGroup(cleanQuery);
-  const supabase = getServerSupabase();
+  const supabase = options?.forceFallback
+    ? null
+    : (options?.supabaseClient !== undefined ? options.supabaseClient : getServerSupabase());
 
   // Path A: If live Supabase connection is available
   if (supabase) {
@@ -249,19 +273,21 @@ export async function resolveItem(spokenText: string): Promise<ResolveResult> {
     }
   }
 
-  // Path B: In-memory Mock Fallback using SEED_CATALOG
+  // Path B: In-memory Mock Fallback using getAllCatalogItems()
   // Exact SKU match takes precedence
-  const exactSku = SEED_CATALOG.find((item) =>
-    item.aliases.some((a) => a.toLowerCase().trim() === cleanQuery)
+  const exactSku = getAllCatalogItems().find((item) =>
+    item.aliases.some((a) => a.toLowerCase().trim() === cleanQuery) ||
+    item.canonical_name.toLowerCase().trim() === cleanQuery
   );
   if (exactSku) {
+    const target = getActiveTarget(exactSku);
     return {
       status: 'ok',
       item: attachVariantInfo({
-        id: exactSku.id,
-        canonical_name: exactSku.canonical_name,
-        unit_type: exactSku.unit_type,
-        current_price: exactSku.current_price,
+        id: target.id,
+        canonical_name: target.canonical_name,
+        unit_type: target.unit_type,
+        current_price: target.current_price,
         matched_alias: cleanQuery,
         similarity: 1.0,
         is_exact: true,
@@ -296,8 +322,9 @@ function resolveInMemory(query: string): ResolvedItem[] {
   const normalizedQuery = normalizeHinglish(query);
   const candidates: ResolvedItem[] = [];
 
-  for (const item of SEED_CATALOG) {
-    for (const alias of item.aliases) {
+  for (const rawItem of getAllCatalogItems()) {
+    const item = getActiveTarget(rawItem);
+    for (const alias of rawItem.aliases) {
       const cleanAlias = alias.toLowerCase().trim();
       const normalizedAlias = normalizeHinglish(cleanAlias);
 

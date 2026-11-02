@@ -8,6 +8,7 @@
 
 import * as dotenv from 'dotenv';
 import * as path from 'path';
+import * as net from 'net';
 
 // Load environment variables immediately before module imports
 dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
@@ -21,35 +22,247 @@ import { GeminiLiveBridge } from './lib/gemini-live-bridge';
 import {
   getOrCreateActiveSession,
   createNewSession,
+  confirmPendingCandidateItem,
+  dispatchToolCall,
   SessionContext,
 } from './lib/tool-dispatcher';
+import {
+  dismissPendingConfirmation,
+  clearPendingConfirmationsForSession,
+} from './lib/pending-item-confirmations';
 
-const dev = process.env.NODE_ENV !== 'production';
-const port = parseInt(process.env.PORT || '3000', 10);
+const isProduction = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
+const dev = !isProduction;
 const expectedPin = process.env.SHOP_PIN || '1234';
 const geminiApiKey = process.env.GEMINI_API_KEY || '';
 
-const app = next({ dev, hostname: '0.0.0.0', port });
-const handle = app.getRequestHandler();
+/**
+ * Validates critical environment variables.
+ * In production mode, enforces that SHOP_PIN is non-default and all external keys are present.
+ */
+export function validateEnvironment(isProd: boolean): { valid: boolean; errors: string[] } {
+  const errors: string[] = [];
+  const pin = process.env.SHOP_PIN;
+  const geminiKey = process.env.GEMINI_API_KEY;
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-// Track active bridge instances per client WebSocket connection
+  if (isProd) {
+    if (!pin || pin === '1234' || pin.trim() === '') {
+      errors.push('CRITICAL: SHOP_PIN must be set to a secure non-default PIN in production (cannot be "1234").');
+    }
+    if (!geminiKey || geminiKey.includes('placeholder') || geminiKey.trim() === '') {
+      errors.push('CRITICAL: GEMINI_API_KEY is missing or invalid in production.');
+    }
+    if (!supabaseUrl || supabaseUrl.includes('placeholder') || supabaseUrl.trim() === '') {
+      errors.push('CRITICAL: SUPABASE_URL / NEXT_PUBLIC_SUPABASE_URL is missing or invalid in production.');
+    }
+    if (!serviceKey || serviceKey.includes('placeholder') || serviceKey.trim() === '') {
+      errors.push('CRITICAL: SUPABASE_SERVICE_ROLE_KEY is missing or invalid in production.');
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+  };
+}
+
+/**
+ * Parses requested port from CLI arguments (--port, -p) or process.env.PORT.
+ * Defaults to 3000.
+ */
+function parseRequestedPort(): number {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--port' || arg === '-p') {
+      const val = args[i + 1];
+      if (val && !isNaN(parseInt(val, 10))) {
+        return parseInt(val, 10);
+      }
+    } else if (arg.startsWith('--port=')) {
+      const val = arg.substring('--port='.length);
+      if (val && !isNaN(parseInt(val, 10))) {
+        return parseInt(val, 10);
+      }
+    } else if (arg.startsWith('-p=')) {
+      const val = arg.substring('-p='.length);
+      if (val && !isNaN(parseInt(val, 10))) {
+        return parseInt(val, 10);
+      }
+    }
+  }
+  if (process.env.PORT && !isNaN(parseInt(process.env.PORT, 10))) {
+    return parseInt(process.env.PORT, 10);
+  }
+  return 3000;
+}
+
+/**
+ * Probes a specific host interface via TCP socket connection to determine if a service is listening.
+ */
+function isHostOccupiedByConnect(port: number, host: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    socket.setTimeout(300);
+    socket.on('connect', () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.on('error', () => {
+      socket.destroy();
+      resolve(false);
+    });
+    socket.on('timeout', () => {
+      socket.destroy();
+      resolve(false);
+    });
+    socket.connect(port, host);
+  });
+}
+
+/**
+ * Checks if a given port is available to listen on a specific host interface.
+ */
+function isPortAvailableOnHost(port: number, host?: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once('error', () => {
+      resolve(false);
+    });
+    server.once('listening', () => {
+      server.close(() => resolve(true));
+    });
+    if (host) {
+      server.listen(port, host);
+    } else {
+      server.listen(port);
+    }
+  });
+}
+
+/**
+ * Checks if a given port is available across loopback (127.0.0.1, ::1) and wildcard interfaces (0.0.0.0).
+ */
+async function isPortAvailable(port: number): Promise<boolean> {
+  const occV4 = await isHostOccupiedByConnect(port, '127.0.0.1');
+  if (occV4) return false;
+
+  const occV6 = await isHostOccupiedByConnect(port, '::1');
+  if (occV6) return false;
+
+  const avail127 = await isPortAvailableOnHost(port, '127.0.0.1');
+  if (!avail127) return false;
+
+  const availDefault = await isPortAvailableOnHost(port);
+  if (!availDefault) return false;
+
+  const availIPv4 = await isPortAvailableOnHost(port, '0.0.0.0');
+  if (!availIPv4) return false;
+
+  return true;
+}
+
+/**
+ * Searches sequentially starting from requestedPort up to maxAttempts to find an available port.
+ */
+async function findAvailablePort(startPort: number, maxAttempts = 20): Promise<number> {
+  let p = startPort;
+  for (let i = 0; i < maxAttempts; i++) {
+    if (await isPortAvailable(p)) {
+      return p;
+    }
+    p++;
+  }
+  throw new Error(`Could not find an available port starting from ${startPort} after ${maxAttempts} attempts.`);
+}
+
+// Track active bridge instances and bound sessionIds per client WebSocket connection
 const clientBridges = new Map<WebSocket, GeminiLiveBridge>();
+const clientSessions = new Map<WebSocket, string>();
 
-app.prepare().then(() => {
+/**
+ * Broadcasts an event to all connected operator WebSockets (Option A Realtime Gateway).
+ * If targetSessionId is provided, broadcasts only to clients viewing that session.
+ */
+export function broadcastToClients(payload: any, targetSessionId?: string) {
+  const json = JSON.stringify(payload);
+  for (const [clientWs] of clientBridges.entries()) {
+    if (clientWs.readyState === WebSocket.OPEN) {
+      if (!targetSessionId || clientSessions.get(clientWs) === targetSessionId) {
+        clientWs.send(json);
+      }
+    }
+  }
+}
+
+// Global broadcast hooks for internal Next.js API routes
+(globalThis as any).__broadcastBillUpdate = (sessionId: string) => {
+  broadcastToClients({ type: 'bill_items_changed', sessionId }, sessionId);
+};
+(globalThis as any).__broadcastSessionUpdate = (session: SessionContext) => {
+  broadcastToClients({ type: 'session_updated', session }, session.sessionId);
+};
+
+async function startServer() {
+  // Fail-fast environment validation
+  const envCheck = validateEnvironment(isProduction);
+  if (!envCheck.valid) {
+    console.error('\n❌ [Production Startup Guard] Configuration validation failed:');
+    for (const err of envCheck.errors) {
+      console.error(`   - ${err}`);
+    }
+    console.error('\nAborting startup to prevent running insecure production instance.\n');
+    process.exit(1);
+  }
+
+  const requestedPort = parseRequestedPort();
+  const port = await findAvailablePort(requestedPort);
+
+  if (port !== requestedPort) {
+    console.warn(`\n[Server] ⚠️ Requested port ${requestedPort} is currently in use.`);
+    console.warn(`[Server] 🔄 Automatically bound to next available port: ${port}\n`);
+  }
+
+  const app = next({ dev, hostname: '0.0.0.0', port });
+  const handle = app.getRequestHandler();
+
+  await app.prepare();
+
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const startTime = Date.now();
     const parsedUrl = parse(req.url || '', true);
+    const pathname = parsedUrl.pathname || '';
 
-    // Optional PIN header check for REST API routes (/api/*)
-    if (parsedUrl.pathname?.startsWith('/api/')) {
+    // PIN check for REST API routes (/api/*), strictly exempting ONLY /api/health
+    if (pathname.startsWith('/api/') && pathname !== '/api/health') {
       const pinHeader = req.headers['x-shop-pin'];
       if (expectedPin && pinHeader !== expectedPin) {
         res.writeHead(401, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'Unauthorized: Invalid Shop PIN' }));
+        console.warn(`[API] 401 Unauthorized on ${req.method} ${pathname} (${Date.now() - startTime}ms)`);
         return;
       }
     }
 
+    res.on('finish', () => {
+      // Structured redacted logging: never log authorization tokens, body speech, or credentials
+      if (pathname.startsWith('/api/')) {
+        console.log(`[API] ${req.method} ${pathname} -> ${res.statusCode} (${Date.now() - startTime}ms)`);
+      }
+    });
+
     handle(req, res, parsedUrl);
+  });
+
+  server.on('error', (err: any) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`[Server] ❌ Port ${port} was occupied. Please specify another port using --port <port>.`);
+    } else {
+      console.error('[Server] ❌ Server error:', err);
+    }
+    process.exit(1);
   });
 
   // Attach WebSocket Server on path /ws/live
@@ -85,6 +298,7 @@ app.prepare().then(() => {
       // 1. Resolve or create active session context for this connection
       const activeSession: SessionContext = await getOrCreateActiveSession(requestedSessionId);
       console.log(`[WS] Session bound: Token #${activeSession.customerNumber} (${activeSession.sessionId})`);
+      clientSessions.set(ws, activeSession.sessionId);
 
       // 2. Initialize Gemini Live Bridge if API key is present
       let bridge: GeminiLiveBridge | null = null;
@@ -95,6 +309,12 @@ app.prepare().then(() => {
           sessionContext: activeSession,
           onContextChange: (newContext) => {
             console.log(`[WS] Session context updated: Token #${newContext.customerNumber} (${newContext.sessionId})`);
+            clientSessions.set(ws, newContext.sessionId);
+            broadcastToClients({
+              type: 'session_updated',
+              session: newContext,
+              message: `Session updated (Token #${newContext.customerNumber})`,
+            }, newContext.sessionId);
           },
         });
         clientBridges.set(ws, bridge);
@@ -141,6 +361,20 @@ app.prepare().then(() => {
                     audioMsSent: msg.audioMsSent,
                     prerollMs: msg.prerollMs,
                   });
+                } else {
+                  ws.send(JSON.stringify({
+                    type: 'tool_result',
+                    status: 'error',
+                    message: 'Gemini Live bridge is offline or not configured',
+                    earcon: 'warning',
+                  }));
+                }
+                break;
+
+              case 'mic_cancel':
+                console.log('[WS] Hold-to-Talk cancelled');
+                if (bridge) {
+                  bridge.cancelSpeech();
                 }
                 break;
 
@@ -155,28 +389,134 @@ app.prepare().then(() => {
               case 'start_new_bill': {
                 console.log('[WS] Manual start_new_bill requested by client');
                 const newContext = await createNewSession();
+                clientSessions.set(ws, newContext.sessionId);
                 if (bridge) {
                   bridge.updateSessionContext(newContext);
                 }
-                ws.send(JSON.stringify({
+                broadcastToClients({
                   type: 'session_updated',
                   session: newContext,
                   message: `New bill started (Token #${newContext.customerNumber})`,
-                }));
+                });
                 break;
               }
 
               case 'switch_session': {
                 console.log(`[WS] Session switch requested: ${msg.sessionId}`);
+                const oldSessionId = clientSessions.get(ws);
+                if (oldSessionId && oldSessionId !== msg.sessionId) {
+                  clearPendingConfirmationsForSession(oldSessionId);
+                }
                 const switched = await getOrCreateActiveSession(msg.sessionId);
+                clientSessions.set(ws, switched.sessionId);
                 if (bridge) {
                   bridge.updateSessionContext(switched);
                 }
-                ws.send(JSON.stringify({
+                broadcastToClients({
                   type: 'session_updated',
                   session: switched,
                   message: `Switched to Token #${switched.customerNumber}`,
+                }, switched.sessionId);
+                break;
+              }
+
+              case 'confirm_pending_item': {
+                console.log(`[WS] Confirmation requested for pending ID: ${msg.pendingId} -> candidate: ${msg.selectedCandidateId}`);
+                if (!msg.pendingId || !msg.selectedCandidateId) {
+                  ws.send(JSON.stringify({
+                    type: 'confirmation_result',
+                    status: 'error',
+                    pendingId: msg.pendingId,
+                    message: 'Missing pendingId or selectedCandidateId for confirmation.',
+                  }));
+                  break;
+                }
+
+                const boundSessionId = clientSessions.get(ws);
+                const currentContext = bridge
+                  ? bridge.getSessionContext()
+                  : await getOrCreateActiveSession(boundSessionId);
+
+                const result = await confirmPendingCandidateItem(
+                  msg.pendingId,
+                  msg.selectedCandidateId,
+                  currentContext
+                );
+
+                ws.send(JSON.stringify({
+                  type: 'confirmation_result',
+                  status: result.status,
+                  pendingId: msg.pendingId,
+                  message: result.message,
+                  data: result.data,
                 }));
+
+                if (result.status === 'ok') {
+                  ws.send(JSON.stringify({
+                    type: 'tool_result',
+                    status: 'ok',
+                    earcon: 'chime',
+                    tool: 'add_line_item',
+                    message: result.message,
+                    data: result.data,
+                  }));
+                  (globalThis as any).__broadcastBillUpdate?.(currentContext.sessionId);
+                }
+                break;
+              }
+
+              case 'dismiss_pending_item': {
+                console.log(`[WS] Dismiss requested for pending ID: ${msg.pendingId}`);
+                const boundSessionId = clientSessions.get(ws) || '';
+                dismissPendingConfirmation(msg.pendingId, boundSessionId);
+                ws.send(JSON.stringify({
+                  type: 'pending_dismissed',
+                  pendingId: msg.pendingId,
+                }));
+                break;
+              }
+
+              case 'finalize_bill': {
+                console.log('[WS] Manual finalize_bill requested by client');
+                const boundSessionId = clientSessions.get(ws);
+                const currentContext = bridge
+                  ? bridge.getSessionContext()
+                  : await getOrCreateActiveSession(boundSessionId);
+                const result = await dispatchToolCall('finalize_bill', {}, currentContext);
+                ws.send(JSON.stringify({ type: 'tool_result', ...result }));
+                if (result.contextUpdate) {
+                  if (bridge) bridge.updateSessionContext(result.contextUpdate);
+                  broadcastToClients({
+                    type: 'session_updated',
+                    session: { ...currentContext, ...result.contextUpdate },
+                    message: result.message,
+                  }, currentContext.sessionId);
+                }
+                break;
+              }
+
+              case 'reopen_bill': {
+                console.log(`[WS] Reopen bill requested: Token #${msg.tokenNumber || msg.customerNumber}`);
+                const boundSessionId = clientSessions.get(ws);
+                const currentContext = bridge
+                  ? bridge.getSessionContext()
+                  : await getOrCreateActiveSession(boundSessionId);
+                const targetToken = msg.tokenNumber || msg.customerNumber || currentContext.customerNumber;
+                const result = await dispatchToolCall('reopen_bill', {
+                  token_number: targetToken,
+                }, currentContext);
+                ws.send(JSON.stringify({ type: 'tool_result', ...result }));
+                if (result.contextUpdate) {
+                  if (bridge) bridge.updateSessionContext(result.contextUpdate);
+                  if (result.data?.session_id) {
+                    clientSessions.set(ws, result.data.session_id);
+                  }
+                  broadcastToClients({
+                    type: 'session_updated',
+                    session: { ...currentContext, ...result.contextUpdate },
+                    message: result.message,
+                  }, result.data?.session_id || currentContext.sessionId);
+                }
                 break;
               }
 
@@ -192,6 +532,11 @@ app.prepare().then(() => {
       // 5. Cleanup on disconnect
       ws.on('close', () => {
         console.log(`[WS] Client disconnected from session: ${activeSession.sessionId}`);
+        const sessId = clientSessions.get(ws);
+        if (sessId) {
+          clearPendingConfirmationsForSession(sessId);
+        }
+        clientSessions.delete(ws);
         const activeBridge = clientBridges.get(ws);
         if (activeBridge) {
           activeBridge.destroy();
@@ -201,6 +546,11 @@ app.prepare().then(() => {
 
       ws.on('error', (err) => {
         console.error('[WS] Client socket error:', err);
+        const sessId = clientSessions.get(ws);
+        if (sessId) {
+          clearPendingConfirmationsForSession(sessId);
+        }
+        clientSessions.delete(ws);
         const activeBridge = clientBridges.get(ws);
         if (activeBridge) {
           activeBridge.destroy();
@@ -211,8 +561,21 @@ app.prepare().then(() => {
       console.error('[WS] Error initializing client connection:', err);
       ws.send(JSON.stringify({
         type: 'error',
+        code: 'DB_CONNECTION_FAILED',
         message: `Failed to initialize session: ${err.message}`,
       }));
+
+      // Register fallback message handler so incoming audio/control packets are not unhandled
+      ws.on('message', () => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({
+            type: 'tool_result',
+            status: 'error',
+            message: 'Database connection failed. Please resolve configuration before billing.',
+            earcon: 'warning',
+          }));
+        }
+      });
     }
   });
 
@@ -238,4 +601,12 @@ app.prepare().then(() => {
     console.log(`  - Network (Tablet):  http://${networkIp}:${port}`);
     console.log(`  - WebSocket Gateway: ws://localhost:${port}/ws/live\n`);
   });
-});
+}
+
+const isDirectRun = process.argv[1] && (process.argv[1].endsWith('server.ts') || process.argv[1].endsWith('server.js'));
+if (isDirectRun) {
+  startServer().catch((err) => {
+    console.error('[Server] ❌ Failed to start server:', err);
+    process.exit(1);
+  });
+}

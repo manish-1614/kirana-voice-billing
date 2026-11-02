@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { Mic, CheckCircle, PlusCircle, Send, Sparkles, Volume2, Radio, Check } from 'lucide-react';
+import { Mic, CheckCircle, PlusCircle, Send, Sparkles, Volume2, Radio, Check, ChevronDown, Settings2, AlertTriangle, RotateCcw, Undo2, Clock } from 'lucide-react';
 import { SessionContext } from '@/lib/tool-dispatcher';
+import { formatMicrophoneLabel } from '@/lib/audio/mic-labels';
+import { ManualItemAdd } from './ManualItemAdd';
 
 interface BillingControlsProps {
   session: SessionContext | null;
@@ -8,11 +10,23 @@ interface BillingControlsProps {
   subtotal: number;
   micState: 'idle' | 'listening' | 'processing';
   volumeLevel?: number;
+  isTurnSlow?: boolean;
+  lastLatencyMs?: number | null;
   onStartRecording: () => void;
   onStopRecording: () => void;
+  onCancelRecording?: () => void;
   onCloseBill: () => void;
+  onReopenBill?: () => void;
+  onUndoLastItem?: () => void;
   onStartNewBill: () => void;
   onSendTextPrompt: (text: string) => void;
+  availableDevices?: MediaDeviceInfo[];
+  selectedDeviceId?: string;
+  onSelectDevice?: (deviceId: string) => void;
+  isDbOffline?: boolean;
+  shopPin?: string;
+  onManualAddItem?: (itemName: string, quantityText: string) => Promise<boolean | void> | void;
+  onOpenUnknownItemModal?: (initialName: string) => void;
 }
 
 export const BillingControls: React.FC<BillingControlsProps> = ({
@@ -21,13 +35,26 @@ export const BillingControls: React.FC<BillingControlsProps> = ({
   subtotal,
   micState,
   volumeLevel = 0,
+  isTurnSlow = false,
+  lastLatencyMs = null,
   onStartRecording,
   onStopRecording,
+  onCancelRecording,
   onCloseBill,
+  onReopenBill,
+  onUndoLastItem,
   onStartNewBill,
   onSendTextPrompt,
+  availableDevices = [],
+  selectedDeviceId = '',
+  onSelectDevice,
+  isDbOffline = false,
+  shopPin = '1234',
+  onManualAddItem,
+  onOpenUnknownItemModal,
 }) => {
   const [typedText, setTypedText] = useState('');
+  const [isMicSelectorOpen, setIsMicSelectorOpen] = useState(false);
 
   const handleTextSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -38,7 +65,7 @@ export const BillingControls: React.FC<BillingControlsProps> = ({
     }
   };
 
-  const isClosed = session?.status === 'closed';
+  const isClosed = session?.status === 'closed' || session?.status === 'finalized';
 
   return (
     <div className="space-y-4">
@@ -92,6 +119,14 @@ export const BillingControls: React.FC<BillingControlsProps> = ({
           <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-transparent via-amber-500 to-transparent animate-laser-shimmer" />
         )}
 
+        {/* Network delay indicator (> 2 seconds turn budget) */}
+        {isTurnSlow && micState === 'processing' && (
+          <div className="mb-3 p-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold flex items-center justify-center gap-2 animate-pulse">
+            <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+            <span>Slow Network: Taking longer than expected... / थोड़ा समय लग रहा है...</span>
+          </div>
+        )}
+
         <div className="flex items-center justify-between mb-3 px-1">
           <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
             Voice Mic / बोलकर जोड़ें
@@ -103,9 +138,13 @@ export const BillingControls: React.FC<BillingControlsProps> = ({
                 LIVE REC {volumeLevel > 0 ? `· ${volumeLevel}%` : ''}
               </span>
             ) : micState === 'processing' ? (
-              <span className="text-amber-600 font-semibold">Analyzing...</span>
+              <span className="text-amber-600 font-semibold">
+                {isTurnSlow ? 'Awaiting cloud...' : 'Analyzing...'}
+              </span>
             ) : (
-              <span className="text-slate-400">Idle / Ready</span>
+              <span className="text-slate-400">
+                {lastLatencyMs ? `${lastLatencyMs}ms · Ready` : 'Idle / Ready'}
+              </span>
             )}
           </div>
         </div>
@@ -125,28 +164,45 @@ export const BillingControls: React.FC<BillingControlsProps> = ({
 
           <button
             type="button"
-            onMouseDown={onStartRecording}
-            onMouseUp={onStopRecording}
+            disabled={isDbOffline}
+            onMouseDown={() => {
+              if (!isDbOffline) onStartRecording();
+            }}
+            onMouseUp={() => {
+              if (!isDbOffline) onStopRecording();
+            }}
+            onMouseLeave={() => {
+              if (onCancelRecording) onCancelRecording();
+              else onStopRecording();
+            }}
             onTouchStart={(e) => {
               e.preventDefault();
-              onStartRecording();
+              if (!isDbOffline) onStartRecording();
             }}
             onTouchEnd={(e) => {
               e.preventDefault();
-              onStopRecording();
+              if (!isDbOffline) onStopRecording();
             }}
-            className={`w-full relative py-7 px-5 rounded-2xl font-bold flex flex-col items-center justify-center gap-3 transition-all duration-150 select-none cursor-pointer ${
-              micState === 'listening'
-                ? 'bg-rose-600 text-white shadow-xl shadow-rose-600/30 scale-[0.98]'
+            onTouchCancel={(e) => {
+              e.preventDefault();
+              if (onCancelRecording) onCancelRecording();
+              else onStopRecording();
+            }}
+            onContextMenu={(e) => e.preventDefault()}
+            className={`w-full relative py-7 px-5 rounded-2xl font-bold flex flex-col items-center justify-center gap-3 transition-all duration-150 select-none ${
+              isDbOffline
+                ? 'bg-slate-200 text-slate-500 cursor-not-allowed border border-slate-300'
+                : micState === 'listening'
+                ? 'bg-rose-600 text-white shadow-xl shadow-rose-600/30 scale-[0.98] cursor-pointer'
                 : micState === 'processing'
-                ? 'bg-amber-600 text-white shadow-md shadow-amber-600/20'
-                : 'bg-slate-900 hover:bg-slate-800 text-white shadow-md hover:shadow-lg active:scale-[0.98]'
+                ? 'bg-amber-600 text-white shadow-md shadow-amber-600/20 cursor-pointer'
+                : 'bg-slate-900 hover:bg-slate-800 text-white shadow-md hover:shadow-lg active:scale-[0.98] cursor-pointer'
             }`}
           >
             {/* Mic Glyph Container with separate, decorative processing background */}
             <div className="relative flex items-center justify-center">
               {/* Decorative processing-only background pulse (aria-hidden, pointer-events-none) */}
-              {micState === 'processing' && (
+              {micState === 'processing' && !isDbOffline && (
                 <div
                   aria-hidden="true"
                   className="absolute -inset-2.5 rounded-3xl bg-amber-400/40 blur-xs animate-processing-pulse pointer-events-none"
@@ -156,27 +212,37 @@ export const BillingControls: React.FC<BillingControlsProps> = ({
               {/* Mic Icon Wrapper - remains static in all states */}
               <div
                 className={`w-16 h-16 rounded-2xl flex items-center justify-center transition-all duration-200 relative z-10 ${
-                  micState === 'listening'
+                  isDbOffline
+                    ? 'bg-slate-100 text-slate-400'
+                    : micState === 'listening'
                     ? 'bg-white text-rose-600 shadow-inner'
                     : micState === 'processing'
                     ? 'bg-white text-amber-600 shadow-inner'
                     : 'bg-white/10 text-amber-400 group-hover:scale-105'
                 }`}
               >
-                <Mic className="w-8 h-8 stroke-[2.25]" />
+                {isDbOffline ? (
+                  <AlertTriangle className="w-8 h-8 stroke-[2.25] text-amber-600" />
+                ) : (
+                  <Mic className="w-8 h-8 stroke-[2.25]" />
+                )}
               </div>
             </div>
 
             <div className="space-y-1">
               <span className="text-lg sm:text-xl font-black tracking-tight block">
-                {micState === 'listening'
+                {isDbOffline
+                  ? 'DATABASE OFFLINE'
+                  : micState === 'listening'
                   ? 'LISTENING... RELEASE TO SEND'
                   : micState === 'processing'
                   ? 'GEMINI LIVE DECODING...'
                   : 'HOLD TO TALK / बोलें'}
               </span>
               <span className="text-xs text-slate-300 font-medium block">
-                {micState === 'listening'
+                {isDbOffline
+                  ? 'Resume Supabase project to enable voice billing'
+                  : micState === 'listening'
                   ? 'Speak grocery items in Hindi/Hinglish'
                   : 'Press and hold button or hold Spacebar'}
               </span>
@@ -191,56 +257,195 @@ export const BillingControls: React.FC<BillingControlsProps> = ({
           </kbd>
           <span className="font-medium">Hold to speak from counter</span>
         </div>
+
+        {/* Microphone Device Status & Switcher */}
+        {(() => {
+          const activeDevice = availableDevices.find((d) => d.deviceId === selectedDeviceId) || availableDevices[0];
+          const activeFormatted = activeDevice ? formatMicrophoneLabel(activeDevice) : null;
+          return (
+            <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs px-1">
+              <div className="flex items-center gap-1.5 text-slate-500 overflow-hidden pr-2 min-w-0">
+                <Radio className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <span
+                  className="text-[11px] font-medium text-slate-600 truncate"
+                  title={activeFormatted?.secondaryLabel || activeDevice?.label || 'System Default'}
+                >
+                  Mic: {activeFormatted?.displayLabel || 'System Default'}
+                </span>
+              </div>
+
+              {availableDevices.length > 0 && onSelectDevice && (
+                <button
+                  type="button"
+                  onClick={() => setIsMicSelectorOpen(!isMicSelectorOpen)}
+                  className="text-[11px] font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200/60 px-2.5 py-1 rounded-lg transition-colors shrink-0 flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Switch</span>
+                  <ChevronDown className={`w-3 h-3 transition-transform ${isMicSelectorOpen ? 'rotate-180' : ''}`} />
+                </button>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Microphone Selection Popover Panel */}
+        {isMicSelectorOpen && availableDevices.length > 0 && (
+          <div className="mt-3 p-3 bg-slate-50 border border-slate-200 rounded-2xl text-left space-y-2.5 animate-in fade-in zoom-in-95 duration-100">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                Select Microphone / माइक्रोफ़ोन
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsMicSelectorOpen(false)}
+                className="text-[10px] text-slate-500 hover:text-slate-700 font-semibold px-2 py-0.5 rounded bg-slate-200 hover:bg-slate-300 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+              {availableDevices.map((dev, idx) => {
+                const formatted = formatMicrophoneLabel(dev, idx);
+                const isSelected = dev.deviceId === selectedDeviceId || (!selectedDeviceId && dev.deviceId === 'default');
+                return (
+                  <button
+                    key={dev.deviceId || dev.label || idx}
+                    type="button"
+                    onClick={() => {
+                      if (onSelectDevice) onSelectDevice(dev.deviceId);
+                    }}
+                    className={`w-full text-left p-2 rounded-xl text-xs font-medium flex items-center justify-between transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-amber-500 text-slate-950 font-bold shadow-xs'
+                        : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200/80'
+                    }`}
+                    title={formatted.secondaryLabel || dev.label}
+                  >
+                    <div className="truncate pr-2">
+                      <span className="block truncate">{formatted.displayLabel}</span>
+                      {formatted.secondaryLabel && (
+                        <span className={`block text-[10px] truncate ${isSelected ? 'text-slate-900/80 font-normal' : 'text-slate-400'}`}>
+                          {formatted.secondaryLabel}
+                        </span>
+                      )}
+                    </div>
+                    {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Live Volume Feedback in Selector */}
+            <div className="pt-2 border-t border-slate-200 flex items-center gap-2 text-[11px] text-slate-500">
+              <Volume2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <div className="flex-1 bg-slate-200 h-2 rounded-full overflow-hidden">
+                <div
+                  className="bg-emerald-500 h-full transition-all duration-75"
+                  style={{ width: `${Math.min(100, (volumeLevel || 0) * 1.5)}%` }}
+                />
+              </div>
+              <span className="font-mono text-[10px] w-8 text-right font-medium">{volumeLevel || 0}%</span>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* 3. Primary Bill Action Buttons */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <button
-          onClick={onCloseBill}
-          disabled={isClosed || itemsCount === 0}
-          className={`py-3.5 px-3 rounded-2xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-sm relative overflow-hidden ${
-            isClosed || itemsCount === 0
-              ? 'bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200'
-              : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/20'
-          }`}
-          title="Mark bill closed and calculate final total [Shortcut: T]"
-        >
-          <CheckCircle className="w-4 h-4 shrink-0" />
-          <span>Total Batao</span>
-          <kbd className={`hidden sm:inline px-1.5 py-0.5 rounded text-[10px] font-mono ${
-            isClosed || itemsCount === 0 ? 'bg-slate-200 text-slate-400' : 'bg-emerald-700 text-emerald-100'
-          }`}>
-            T
-          </kbd>
-        </button>
+      {/* 3. Primary Bill Actions Grid */}
+      <div className="space-y-2">
+        <div className="grid grid-cols-2 gap-2">
+          {/* Finalize Bill / Reopen Bill button */}
+          {!isClosed ? (
+            <button
+              type="button"
+              onClick={onCloseBill}
+              disabled={itemsCount === 0 || isDbOffline}
+              className="py-3 px-3 rounded-2xl font-bold text-xs sm:text-sm bg-slate-900 hover:bg-slate-800 active:bg-slate-950 text-white flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+              title="Finalize current bill [Shortcut: T]"
+            >
+              <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>Finalize Bill</span>
+              <kbd className="hidden sm:inline px-1 py-0.2 rounded bg-slate-800 text-slate-300 text-[10px] font-mono">
+                T
+              </kbd>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onReopenBill}
+              disabled={isDbOffline}
+              className="py-3 px-3 rounded-2xl font-bold text-xs sm:text-sm bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] shadow-sm disabled:opacity-40"
+              title="Reopen finalized bill"
+            >
+              <RotateCcw className="w-4 h-4 shrink-0" />
+              <span>Reopen Bill</span>
+            </button>
+          )}
 
-        <button
-          onClick={onStartNewBill}
-          className="py-3.5 px-3 rounded-2xl font-bold text-xs sm:text-sm bg-amber-500 hover:bg-amber-600 text-slate-950 flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-sm shadow-amber-500/20"
-          title="Start next customer bill token [Shortcut: N]"
-        >
-          <PlusCircle className="w-4 h-4 shrink-0" />
-          <span>+ Naya Bill</span>
-          <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-amber-600 text-amber-950 text-[10px] font-mono font-bold">
-            N
-          </kbd>
-        </button>
+          {/* Start New Bill button */}
+          <button
+            type="button"
+            onClick={onStartNewBill}
+            className="py-3 px-3 rounded-2xl font-bold text-xs sm:text-sm bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-slate-950 flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] shadow-sm shadow-amber-500/20"
+            title="Start next customer bill token [Shortcut: N]"
+          >
+            <PlusCircle className="w-4 h-4 shrink-0" />
+            <span>+ Naya Bill</span>
+            <kbd className="hidden sm:inline px-1.5 py-0.2 rounded bg-amber-600/70 text-amber-950 text-[10px] font-mono font-bold">
+              N
+            </kbd>
+          </button>
+        </div>
+
+        {/* Undo / Remove Last Row button */}
+        {itemsCount > 0 && !isClosed && onUndoLastItem && (
+          <button
+            type="button"
+            onClick={onUndoLastItem}
+            className="w-full py-2 px-3 rounded-xl text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 flex items-center justify-center gap-1.5 transition-colors active:scale-95"
+            title="Remove last item row"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            <span>Undo Last Row / पिछला सामान हटाएं</span>
+          </button>
+        )}
       </div>
 
-      {/* 4. Manual Text / Keyboard Fallback Input */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-3 shadow-sm">
+      {/* 4. Manual Item Autocomplete & Add (Stage 12) */}
+      {onManualAddItem && (
+        <ManualItemAdd
+          shopPin={shopPin}
+          onAddItem={onManualAddItem}
+          onOpenUnknownItemModal={onOpenUnknownItemModal}
+          disabled={isClosed || isDbOffline}
+        />
+      )}
+
+      {/* 5. Gemini Live Free-form Prompt Fallback */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 p-3.5 shadow-sm space-y-2 scroll-mb-16">
+        <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+          <Sparkles className="w-3 h-3 text-amber-500" />
+          <span>Gemini Prompt Fallback / बोलें या टाइप करें</span>
+        </div>
         <form onSubmit={handleTextSubmit} className="flex gap-2">
           <input
             type="text"
             value={typedText}
             onChange={(e) => setTypedText(e.target.value)}
-            placeholder="Type item e.g. 'chini aadha kilo'..."
-            className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 font-mono transition-all"
+            onFocus={(e) => {
+              // Ensure comfortable visibility when mobile virtual keyboard slides open
+              setTimeout(() => {
+                e.target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              }, 250);
+            }}
+            placeholder="Type speech e.g. 'chini aadha kilo'..."
+            className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 font-mono transition-all"
           />
           <button
             type="submit"
             disabled={!typedText.trim()}
-            className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold disabled:opacity-30 disabled:cursor-not-allowed transition-all flex items-center justify-center active:scale-95 shadow-xs"
+            className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold disabled:opacity-30 disabled:cursor-not-allowed transition-all flex items-center justify-center active:scale-95 shadow-xs shrink-0"
+            title="Send text to Gemini Live"
           >
             <Send className="w-3.5 h-3.5" />
           </button>

@@ -18,6 +18,10 @@ export interface CatalogItem {
   id: string;
   canonical_name: string;
   unit_type: CatalogUnitType;
+  selling_mode?: 'loose_weight' | 'fixed_unit';
+  is_active?: boolean;
+  archived_at?: string;
+  replaced_by_item_id?: string;
   current_price: number;
   category: string;
   aliases: string[];
@@ -288,4 +292,21 @@ export const VARIANT_GROUPS: VariantGroup[] = [
     aliases: ['namak', 'salt', 'sada namak'],
   },
 ];
+
+/**
+ * Dynamically registered catalog items (for in-memory / offline operation and tests)
+ */
+export const DYNAMIC_CATALOG_ITEMS: CatalogItem[] = [];
+
+export function addDynamicCatalogItem(item: CatalogItem) {
+  DYNAMIC_CATALOG_ITEMS.push(item);
+}
+
+export function clearDynamicCatalogItems() {
+  DYNAMIC_CATALOG_ITEMS.length = 0;
+}
+
+export function getAllCatalogItems(): CatalogItem[] {
+  return [...SEED_CATALOG, ...DYNAMIC_CATALOG_ITEMS];
+}
 

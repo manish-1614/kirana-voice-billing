@@ -103,3 +103,15 @@ body {
   animation: processingPulse 1.6s ease-in-out infinite;
 }
 
+/* Touch and mobile viewport counter ergonomics */
+button, input, select {
+  touch-action: manipulation;
+}
+
+.no-select {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+

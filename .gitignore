@@ -35,3 +35,7 @@ next-env.d.ts
 
 # Vercel
 .vercel
+
+# Local graphify index
+graphify-out/
+

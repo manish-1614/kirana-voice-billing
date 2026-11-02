@@ -2,7 +2,7 @@
  * Kirana Voice Billing — Standalone Gemini Live Spike
  * 
  * Run this standalone test once your GEMINI_API_KEY is configured in .env.local:
- *   npx tsx scripts/gemini-live-spike.ts
+ *   ALLOW_GEMINI_LIVE_SPIKE=true pnpm exec tsx scripts/gemini-live-spike.ts
  * 
  * Verifies:
  * 1. WebSocket handshake with Gemini Live API (v1alpha / generative language)
@@ -16,6 +16,13 @@ import WebSocket from 'ws';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
 
+if (process.env.ALLOW_GEMINI_LIVE_SPIKE !== 'true') {
+  console.log('\n⏸️  Gemini Live spike skipped: scripts/gemini-live-spike.ts');
+  console.log('This script connects to the live Gemini API and consumes quota.');
+  console.log('To run explicitly, set ALLOW_GEMINI_LIVE_SPIKE=true.\n');
+  process.exit(0);
+}
+
 // Load local environment variables
 dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
@@ -24,8 +31,7 @@ const apiKey = process.env.GEMINI_API_KEY;
 
 if (!apiKey || apiKey.includes('your-gemini-api-key')) {
   console.error('\n❌ ERROR: GEMINI_API_KEY is missing or contains placeholder.');
-  console.error('Please add your actual Gemini API key to .env.local before running this spike:\n');
-  console.error('  GEMINI_API_KEY=AIzaSy...\n');
+  console.error('Please configure your GEMINI_API_KEY in .env.local before running this spike.\n');
   process.exit(1);
 }
 

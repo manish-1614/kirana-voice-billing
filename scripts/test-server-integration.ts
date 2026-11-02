@@ -15,6 +15,13 @@ import WebSocket from 'ws';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
 
+if (process.env.ALLOW_SERVER_INTEGRATION_TESTS !== 'true') {
+  console.log('\n⏸️  Server integration test skipped: scripts/test-server-integration.ts');
+  console.log('This test communicates with an active server and creates real sessions.');
+  console.log('To run against an isolated test server, set ALLOW_SERVER_INTEGRATION_TESTS=true.\n');
+  process.exit(0);
+}
+
 dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 
@@ -23,7 +30,7 @@ const pin = process.env.SHOP_PIN || '1234';
 const wsUrl = `ws://localhost:${port}/ws/live?pin=${pin}`;
 
 console.log('--- Starting Kirana Voice Server Integration Test ---');
-console.log(`Connecting to: ${wsUrl}`);
+console.log(`Connecting to: ws://localhost:${port}/ws/live?pin=REDACTED`);
 
 const ws = new WebSocket(wsUrl);
 

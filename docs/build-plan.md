@@ -39,26 +39,26 @@
 |---|---|---|
 | 7 | Custom server + WS bridge: PCM proxy to Gemini Live, per-connection active session, PIN check, per-utterance latency log | ✅ |
 | 8 | Audio capture worklet (16 kHz PCM) + hold-to-talk button/Spacebar + earcons (chime / two-tone) | ✅ |
-| 9 | Billing UI: live row table driven by **Supabase Realtime** (single source of truth), running total, status indicator, manual Close Bill / New Bill | ✅ |
-| 10 | Tool handlers per HLD §3.3–3.6: `add_line_item`, `edit_last_line_item`, `update_catalog_price` (snapshot + `price_history`), `close_bill`, `open_session`, `start_new_bill`; structured status responses (`ok / not_found / ambiguous / unit_mismatch`) | ✅ |
-| 11 | Tap-to-edit on any row; unrecognized/ambiguous banner with 1-tap quick-map; alias auto-learn with upsert-conflict confirm and undo | ✅ |
+| 9 | Billing UI: live row table driven by server WebSocket broadcast (Option A security hardening), running total, status indicator, manual Close Bill / New Bill | ✅ |
+| 10 | Tool handlers per HLD §3.3–3.6: `add_line_item`, `edit_last_line_item`, `update_catalog_price` (atomic repricing + `price_history`), `close_bill`, `open_session`, `start_new_bill`; structured status responses (`ok / not_found / ambiguous / unit_mismatch`) | ✅ |
+| 11 | Tap-to-edit on any row with variant selection and error preservation; unrecognized & ambiguity candidate banners | ✅ |
 
 ### 1D. Sessions, retention, validation
 
 | Step | Task | Status |
 |---|---|---|
-| 12 | Daily token generator (Asia/Kolkata, atomic), Recent Bills drawer, resume by tap or voice | ✅ |
-| 13 | 2-day rolling retention job (Supabase cron / edge function) for `sessions` / `session_items` | ⬜ |
-| 14 | Price-history: log-only (table populated by handler); no UI | ⬜ |
+| 12 | Daily token generator (Asia/Kolkata, concurrency-safe), Recent Bills drawer, resume by tap or voice | ✅ |
+| 13 | 2-day rolling retention job (Supabase cron / edge function) | ⬜ (Resolved: customer bills retained indefinitely in PostgreSQL; no auto-expiry for v1) |
+| 14 | Price-history: log-only (table populated atomically via `update_item_catalog_price`); no UI | ✅ |
 | 15 | Manual test pass at the actual counter with real Hinglish phrasing; tune resolver threshold/margin; review latency logs | ⬜ |
 
-### 1E. Voice Pipeline Robustness & Pack-Size Resolution (Issues 1 & 2)
+### 1E. Voice Pipeline Robustness & Post-V1 Items
 
 | Step | Task | Deliverable | Status |
 |---|---|---|---|
 | 17 | **Issue 1: Hold-to-Talk Pipeline & Gemini Manual Activity** | Warm audio graph (`getUserMedia` + context + worklet initialized on first gesture); 300ms pre-roll ring buffer; release tail capture (`RELEASE_TAIL_MS = 300`) + worklet flush ack handshake before `mic_stop`; switch Gemini Live bridge to manual activity signaling (`automaticActivityDetection.disabled = true`, `activityStart`, `activityEnd`); non-blocking UI post-release with server audio queue buffering during pending tool calls (preventing 1008 WebSocket errors); browser `SpeechRecognition` off by default behind `?debugSpeech=true` / `NEXT_PUBLIC_DEBUG_SPEECH=true`; hide `ai_thought` from operator status bar; idempotent `close_bill`; latency + audio duration telemetry (`audio_ms_sent`, `preroll_ms`); unit tests for recorder gating/flush handshake & bridge activity signaling sequence. | ✅ |
-| 18 | **Issue 2a: Unrecognized Item Flow & Alias Auto-Learning** | Migration `02_pack_sizes_and_aliases.sql` (schema additions); server stores pending utterance in session context memory on `not_found`; `AmbiguityBanner` inline 3-action card ("Same as existing item" with fuzzy suggestions/search, "Add as new item" with prefilled form & suggested unit, "Ignore"); WebSocket `resolve_pending_item` handler; alias upsert with conflict confirmation and 5-second undo toast; automatic replay of pending line into `session_items`; tests for conflict & replay. | ⬜ |
-| 19 | **Issue 2b: Pack-Size Conversion & Deterministic Matcher** | Migration `02_pack_sizes_and_aliases.sql` columns `net_content numeric(10,3) null`, `net_content_unit text null check in ('g', 'ml')` + check constraint; seed backfill for weighted items (Haldi 100g, Taaza 250g, Tata Salt 1kg, Vim Bar 125g, Surf Excel 500g, etc.); deterministic conversion in `add_line_item` (`n = spoken / net_content`, integer within ±1% tolerance converts to `n` packets, non-multiples return `unit_mismatch`); missing pack size prompt & replay; loose vs packaged SKU tie-breaking; round half up to 2 dp rounding rule; unit test suite for multiples, tolerance, ml, mismatch, and dispatcher statuses. | ⬜ |
+| 18 | **Issue 2a: Unrecognized Item Flow & Alias Auto-Learning** | Inline quick-map alias learning & new SKU registration flow. | ⬜ (Deferred to Post-v1 per Phase 5 Operator Decision) |
+| 19 | **Issue 2b: Pack-Size Conversion & Deterministic Matcher** | Automatic fraction-to-pack conversions based on pack metadata (`net_content`). | ⬜ (Deferred to Post-v1 per Phase 5 Operator Decision) |
 
 ### Optional / deferred within Phase 1
 
@@ -93,7 +93,9 @@
 
 ## Deferred (out of scope for v1)
 
-- Multi-item-per-utterance parsing
+- Automatic pack-size conversions (post-v1 proposal; v1 uses explicit variant groups)
+- Inline alias auto-learning / add-as-new-item flow (post-v1 proposal)
+- Automated bill retention / expiry job (data currently retained indefinitely pending policy decision)
 - Always-listening mode (v1 is hold-to-talk)
 - Khata/credit tracking
 - GST/tax, automated discounts

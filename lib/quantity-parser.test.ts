@@ -104,7 +104,58 @@ export function runParserTests() {
   r = parseSpokenQuantity('adha darjan', 'piece');
   assert(r.valid && r.normalizedQuantity === 6, 'adha darjan -> 6 piece');
 
-  console.log('✅ All 26 Quantity Parser Tests Passed Successfully!');
+  // 8. Zero and Negative Rejection (Fail Closed)
+  r = parseSpokenQuantity('0 kilo', 'kg');
+  assert(!r.valid && r.error === 'NON_POSITIVE_QUANTITY', '0 kilo must be rejected as NON_POSITIVE_QUANTITY');
+
+  r = parseSpokenQuantity('shunya kilo', 'kg');
+  assert(!r.valid && r.error === 'NON_POSITIVE_QUANTITY', 'shunya kilo must be rejected as NON_POSITIVE_QUANTITY');
+
+  r = parseSpokenQuantity('zero packet', 'packet');
+  assert(!r.valid && r.error === 'NON_POSITIVE_QUANTITY', 'zero packet must be rejected as NON_POSITIVE_QUANTITY');
+
+  r = parseSpokenQuantity('0 paun', 'kg');
+  assert(!r.valid && r.error === 'NON_POSITIVE_QUANTITY', '0 paun must be rejected as NON_POSITIVE_QUANTITY');
+
+  r = parseSpokenQuantity('-2 paav', 'kg');
+  assert(!r.valid && r.error === 'NON_POSITIVE_QUANTITY', '-2 paav must be rejected as NON_POSITIVE_QUANTITY');
+
+  r = parseSpokenQuantity('0.0001 kilo', 'kg');
+  assert(!r.valid && r.error === 'NON_POSITIVE_QUANTITY', '0.0001 kilo (below precision) must be rejected');
+
+  r = parseSpokenQuantity('0 packet', 'packet');
+  assert(!r.valid && r.error === 'NON_POSITIVE_QUANTITY', '0 packet must be rejected as NON_POSITIVE_QUANTITY');
+
+  r = parseSpokenQuantity('0 litre', 'litre');
+  assert(!r.valid && r.error === 'NON_POSITIVE_QUANTITY', '0 litre must be rejected as NON_POSITIVE_QUANTITY');
+
+  r = parseSpokenQuantity('-1 kilo', 'kg');
+  assert(!r.valid && r.error === 'NON_POSITIVE_QUANTITY', '-1 kilo must be rejected as NON_POSITIVE_QUANTITY');
+
+  r = parseSpokenQuantity('-2 packet', 'packet');
+  assert(!r.valid && r.error === 'NON_POSITIVE_QUANTITY', '-2 packet must be rejected as NON_POSITIVE_QUANTITY');
+
+  // 9. Unknown / Unsupported Words (Never default to 1)
+  r = parseSpokenQuantity('kuch packet', 'packet');
+  assert(!r.valid && r.error === 'UNRECOGNIZED_QUANTITY', '"kuch packet" must not default to 1 unit');
+
+  r = parseSpokenQuantity('xyz kilo', 'kg');
+  assert(!r.valid && r.error === 'UNRECOGNIZED_QUANTITY', '"xyz kilo" must not default to 1 unit');
+
+  r = parseSpokenQuantity('thoda sa', 'kg');
+  assert(!r.valid && r.error === 'UNRECOGNIZED_QUANTITY', '"thoda sa" must be rejected');
+
+  r = parseSpokenQuantity('gibberish', 'piece');
+  assert(!r.valid && r.error === 'UNRECOGNIZED_QUANTITY', '"gibberish" must be rejected');
+
+  // 10. Empty and Whitespace phrases
+  r = parseSpokenQuantity('', 'kg');
+  assert(!r.valid && r.error === 'EMPTY_QUANTITY', 'Empty string must be rejected');
+
+  r = parseSpokenQuantity('   ', 'packet');
+  assert(!r.valid && r.error === 'EMPTY_QUANTITY', 'Whitespace string must be rejected');
+
+  console.log('✅ All 43 Quantity Parser Tests Passed Successfully!');
 }
 
 // Auto-run if executed via ts-node or node

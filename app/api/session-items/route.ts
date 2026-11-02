@@ -4,7 +4,8 @@ import { parseSpokenQuantity, CatalogUnitType } from '@/lib/quantity-parser';
 import { parsePricePhrase } from '@/lib/price-parser';
 import { attachVariantInfo } from '@/lib/item-resolver';
 import { SEED_CATALOG } from '@/lib/catalog-data';
-import { IN_MEMORY_SESSION_ITEMS } from '@/lib/tool-dispatcher';
+import { IN_MEMORY_SESSION_ITEMS, dispatchToolCall, SessionContext } from '@/lib/tool-dispatcher';
+import { calculateLineTotal, inferSellingMode } from '@/lib/billing/pricing';
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -99,6 +100,60 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ items: enriched });
 }
 
+export async function POST(req: NextRequest) {
+  // 1. PIN Security Gate (Stage 1 & Stage 12)
+  const expectedPin = process.env.SHOP_PIN || '1234';
+  const providedPin = req.headers.get('x-shop-pin');
+
+  if (!providedPin || providedPin !== expectedPin) {
+    return NextResponse.json({ error: 'Unauthorized: Invalid or missing SHOP_PIN' }, { status: 401 });
+  }
+
+  try {
+    const body = await req.json();
+    const { sessionId, itemName, quantityText } = body;
+
+    if (!sessionId) {
+      return NextResponse.json({ error: 'sessionId is required' }, { status: 400 });
+    }
+    if (!itemName || !quantityText) {
+      return NextResponse.json({ error: 'itemName and quantityText are required' }, { status: 400 });
+    }
+
+    const context: SessionContext = {
+      sessionId,
+      customerNumber: 0,
+      sessionDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()),
+      status: 'open',
+    };
+
+    const supabase = getServerSupabase();
+    // Dispatch through the authoritative server-side billing handler (reusing deterministic parsing)
+    const result = await dispatchToolCall(
+      'add_line_item',
+      { item_name: itemName, quantity_text: quantityText },
+      context,
+      supabase
+    );
+
+    if (result.status !== 'ok') {
+      return NextResponse.json(
+        { error: result.message || 'Failed to add item', status: result.status, data: result.data },
+        { status: result.status === 'unit_mismatch' ? 422 : 400 }
+      );
+    }
+
+    // Broadcast update to all connected operator tablets (Option A Realtime Gateway)
+    if (typeof (globalThis as any).__broadcastBillUpdate === 'function') {
+      (globalThis as any).__broadcastBillUpdate(sessionId);
+    }
+
+    return NextResponse.json({ success: true, item: result.data });
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
+  }
+}
+
 export async function PATCH(req: NextRequest) {
   const supabase = getServerSupabase();
   if (!supabase) {
@@ -116,12 +171,25 @@ export async function PATCH(req: NextRequest) {
     // Fetch existing item
     const { data: current, error: fetchErr } = await supabase
       .from('session_items')
-      .select('*, items(id, canonical_name, unit_type, current_price)')
+      .select('*, items(id, canonical_name, unit_type, current_price, selling_mode, category)')
       .eq('id', id)
       .single();
 
     if (fetchErr || !current) {
       return NextResponse.json({ error: 'Line item not found' }, { status: 404 });
+    }
+
+    // Check session status: reject mutations on finalized / closed bills
+    if (current.session_id) {
+      const { data: sess } = await supabase
+        .from('sessions')
+        .select('status')
+        .eq('id', current.session_id)
+        .maybeSingle();
+
+      if (sess?.status === 'finalized' || sess?.status === 'closed') {
+        return NextResponse.json({ error: 'Cannot mutate items in a finalized bill' }, { status: 403 });
+      }
     }
 
     let updatedItemId = current.item_id;
@@ -198,7 +266,18 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    const newLineTotal = Math.round(updatedQuantity * updatedPrice * 100) / 100;
+    if (updatedQuantity <= 0) {
+      return NextResponse.json({ error: 'Quantity must be greater than zero' }, { status: 400 });
+    }
+
+    const sellingMode = current.items?.selling_mode || inferSellingMode(updatedUnit, current.items?.category);
+    const newLineTotal = calculateLineTotal({
+      sellingMode,
+      unit: updatedUnit,
+      quantity: updatedQuantity,
+      unitPrice: updatedPrice,
+      isPriceOverride: isOverride,
+    });
 
     const { data: updated, error: updateErr } = await supabase
       .from('session_items')
@@ -242,6 +321,11 @@ export async function PATCH(req: NextRequest) {
       };
     }
 
+    // Notify connected operator WebSockets in real time (Option A Realtime Gateway)
+    if (typeof (globalThis as any).__broadcastBillUpdate === 'function' && current?.session_id) {
+      (globalThis as any).__broadcastBillUpdate(current.session_id);
+    }
+
     return NextResponse.json({ item: enrichedItem });
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });
@@ -249,6 +333,14 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  // 1. PIN Security Gate
+  const expectedPin = process.env.SHOP_PIN || '1234';
+  const providedPin = req.headers.get('x-shop-pin');
+
+  if (!providedPin || providedPin !== expectedPin) {
+    return NextResponse.json({ error: 'Unauthorized: Invalid or missing SHOP_PIN' }, { status: 401 });
+  }
+
   const supabase = getServerSupabase();
   if (!supabase) {
     return NextResponse.json({ error: 'Database not connected' }, { status: 503 });
@@ -261,6 +353,24 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: 'Item ID required' }, { status: 400 });
   }
 
+  const { data: itemToDelete } = await supabase
+    .from('session_items')
+    .select('session_id')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (itemToDelete?.session_id) {
+    const { data: sess } = await supabase
+      .from('sessions')
+      .select('status')
+      .eq('id', itemToDelete.session_id)
+      .maybeSingle();
+
+    if (sess?.status === 'finalized' || sess?.status === 'closed') {
+      return NextResponse.json({ error: 'Cannot delete items from a finalized bill' }, { status: 403 });
+    }
+  }
+
   const { error } = await supabase
     .from('session_items')
     .delete()
@@ -268,6 +378,11 @@ export async function DELETE(req: NextRequest) {
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  // Notify connected operator WebSockets in real time (Option A Realtime Gateway)
+  if (typeof (globalThis as any).__broadcastBillUpdate === 'function' && itemToDelete?.session_id) {
+    (globalThis as any).__broadcastBillUpdate(itemToDelete.session_id);
   }
 
   return NextResponse.json({ success: true, id });

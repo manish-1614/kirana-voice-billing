@@ -1,17 +1,20 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
 import { Header } from '@/components/Header';
 import { BillTable, BillItem } from '@/components/BillTable';
 import { BillingControls } from '@/components/BillingControls';
-import { AmbiguityBanner, AmbiguityState } from '@/components/AmbiguityBanner';
+import { AmbiguityBanner, AmbiguityState, PendingConfirmationItem } from '@/components/AmbiguityBanner';
 import { EditItemModal } from '@/components/EditItemModal';
 import { RecentBillsDrawer, SessionRecord } from '@/components/RecentBillsDrawer';
+import { CustomerNameField } from '@/components/CustomerNameField';
+import { AddUnknownItemModal } from '@/components/AddUnknownItemModal';
+import { CatalogMergeModal } from '@/components/CatalogMergeModal';
 import { PinModal } from '@/components/PinModal';
 import { VoiceActivityConsole, VoiceLogItem } from '@/components/VoiceActivityConsole';
 import { PcmAudioRecorder } from '@/lib/audio/recorder';
 import { playEarcon } from '@/lib/audio/earcon';
-import { getBrowserSupabase } from '@/lib/supabase/client';
 import { SessionContext } from '@/lib/tool-dispatcher';
 
 export default function KiranaBillingApp() {
@@ -23,6 +26,23 @@ export default function KiranaBillingApp() {
   const [geminiReady, setGeminiReady] = useState<boolean>(false);
   const [micState, setMicState] = useState<'idle' | 'listening' | 'processing'>('idle');
   const [ambiguityState, setAmbiguityState] = useState<AmbiguityState | null>(null);
+  const [pendingConfirmations, setPendingConfirmations] = useState<PendingConfirmationItem[]>([]);
+  const [unknownItemModal, setUnknownItemModal] = useState<{ isOpen: boolean; itemName: string; quantityText: string; quantity?: number; unit?: string } | null>(null);
+  const [catalogNotification, setCatalogNotification] = useState<{ message: string; timestamp: number } | null>(null);
+
+  // Auto-dismiss catalog notification after 5 seconds
+  useEffect(() => {
+    if (!catalogNotification) return;
+    const timer = setTimeout(() => {
+      setCatalogNotification(null);
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [catalogNotification]);
+
+  // Microphone device selection state
+  const [availableDevices, setAvailableDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
+  const [isDbOffline, setIsDbOffline] = useState<boolean>(false);
 
   // Live Voice Transcript & Audio Feedback State
   const [interimTranscript, setInterimTranscript] = useState<string>('');
@@ -30,11 +50,14 @@ export default function KiranaBillingApp() {
   const [lastAiThought, setLastAiThought] = useState<string>('');
   const [volumeLevel, setVolumeLevel] = useState<number>(0);
   const [voiceHistory, setVoiceHistory] = useState<VoiceLogItem[]>([]);
+  const [isTurnSlow, setIsTurnSlow] = useState<boolean>(false);
+  const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
 
   // Modals & Drawers
   const [editingItem, setEditingItem] = useState<BillItem | null>(null);
   const [isRecentOpen, setIsRecentOpen] = useState<boolean>(false);
   const [isPinModalOpen, setIsPinModalOpen] = useState<boolean>(false);
+  const [isMergeModalOpen, setIsMergeModalOpen] = useState<boolean>(false);
   const [recentSessions, setRecentSessions] = useState<SessionRecord[]>([]);
   const [shopPin, setShopPin] = useState<string>('1234');
 
@@ -43,16 +66,43 @@ export default function KiranaBillingApp() {
   const recorderRef = useRef<PcmAudioRecorder | null>(null);
   const isHoldingSpacebar = useRef<boolean>(false);
   const sessionRef = useRef<SessionContext | null>(null);
+  const processingWatchdogRef = useRef<NodeJS.Timeout | null>(null);
+  const micReleaseTimeRef = useRef<number | null>(null);
+  const slowWatchdogRef = useRef<NodeJS.Timeout | null>(null);
   sessionRef.current = session;
 
-  // Load PIN from localStorage on mount
+  const finishTurnTelemetry = useCallback(() => {
+    if (slowWatchdogRef.current) {
+      clearTimeout(slowWatchdogRef.current);
+      slowWatchdogRef.current = null;
+    }
+    if (micReleaseTimeRef.current) {
+      const elapsed = Date.now() - micReleaseTimeRef.current;
+      setLastLatencyMs(elapsed);
+      micReleaseTimeRef.current = null;
+    }
+    setIsTurnSlow(false);
+  }, []);
+
+  // Load PIN and preferred microphone from localStorage on mount
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const savedPin = localStorage.getItem('KIRANA_SHOP_PIN') || '1234';
       setShopPin(savedPin);
+
+      const savedMic = localStorage.getItem('kirana_selected_mic_id') || '';
+      setSelectedDeviceId(savedMic);
+
+      PcmAudioRecorder.getAudioInputDevices().then((devs) => {
+        setAvailableDevices(devs);
+      });
     }
 
     return () => {
+      if (processingWatchdogRef.current) {
+        clearTimeout(processingWatchdogRef.current);
+        processingWatchdogRef.current = null;
+      }
       recorderRef.current?.destroy();
       recorderRef.current = null;
     };
@@ -94,6 +144,23 @@ export default function KiranaBillingApp() {
     }
   }, [shopPin]);
 
+  // Switch counter microphone device
+  const handleSelectDevice = useCallback(async (deviceId: string) => {
+    setSelectedDeviceId(deviceId);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('kirana_selected_mic_id', deviceId);
+    }
+    if (recorderRef.current) {
+      try {
+        await recorderRef.current.switchDevice(deviceId);
+        const devs = await PcmAudioRecorder.getAudioInputDevices();
+        setAvailableDevices(devs);
+      } catch (err) {
+        console.warn('[App] Failed to switch microphone:', err);
+      }
+    }
+  }, []);
+
   // WebSocket Connection
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -121,6 +188,11 @@ export default function KiranaBillingApp() {
 
           switch (msg.type) {
             case 'connection_ack':
+              setIsDbOffline(false);
+              if (processingWatchdogRef.current) {
+                clearTimeout(processingWatchdogRef.current);
+                processingWatchdogRef.current = null;
+              }
               setSession(msg.session);
               sessionRef.current = msg.session;
               if (msg.session?.sessionId) {
@@ -137,6 +209,8 @@ export default function KiranaBillingApp() {
               setMicState(msg.status);
               if (msg.status === 'listening') {
                 setInterimTranscript('');
+              } else if (msg.status === 'idle') {
+                finishTurnTelemetry();
               }
               break;
 
@@ -152,6 +226,11 @@ export default function KiranaBillingApp() {
 
             case 'tool_result':
               console.log('[App] Tool Result received:', msg);
+              finishTurnTelemetry();
+              if (processingWatchdogRef.current) {
+                clearTimeout(processingWatchdogRef.current);
+                processingWatchdogRef.current = null;
+              }
               setMicState('idle');
               setInterimTranscript('');
 
@@ -160,9 +239,15 @@ export default function KiranaBillingApp() {
                 playEarcon(msg.earcon);
               }
 
-              // Update detected speech and history
-              if (msg.detectedSpeech) {
-                setLastDetectedSpeech(msg.detectedSpeech);
+              // Update detected speech and redacted history
+              if (msg.detectedSpeech || msg.tool) {
+                const cleanDetected = msg.detectedSpeech
+                  ? (msg.detectedSpeech.length > 35 ? msg.detectedSpeech.substring(0, 32) + '...' : msg.detectedSpeech)
+                  : (msg.tool || 'voice_action');
+
+                if (msg.detectedSpeech) {
+                  setLastDetectedSpeech(cleanDetected);
+                }
                 const newLog: VoiceLogItem = {
                   id: `log_${Date.now()}`,
                   timestamp: new Date().toLocaleTimeString('en-IN', {
@@ -170,7 +255,7 @@ export default function KiranaBillingApp() {
                     minute: '2-digit',
                     second: '2-digit',
                   }),
-                  detectedText: msg.detectedSpeech,
+                  detectedText: cleanDetected,
                   tool: msg.tool,
                   status: msg.status,
                   details: msg.message,
@@ -187,17 +272,15 @@ export default function KiranaBillingApp() {
               const activeSessionId = msg.session?.sessionId || sessionRef.current?.sessionId;
 
               if (msg.status === 'ok') {
+                if (msg.tool === 'register_catalog_item' || msg.tool === 'update_catalog_price') {
+                  setCatalogNotification({
+                    message: msg.message || 'Catalog updated successfully / सामान सूची अपडेट हो गई',
+                    timestamp: Date.now(),
+                  });
+                }
                 if (activeSessionId) {
                   fetchSessionItems(activeSessionId);
                 }
-              } else if (msg.status === 'ambiguous') {
-                setAmbiguityState({
-                  type: 'ambiguous',
-                  message: msg.message,
-                  query: msg.data?.query,
-                  spokenQuantity: msg.data?.spokenQuantity,
-                  candidates: msg.data?.candidates,
-                });
               } else if (msg.status === 'not_found') {
                 setAmbiguityState({
                   type: 'not_found',
@@ -224,16 +307,73 @@ export default function KiranaBillingApp() {
               }
               break;
 
+            case 'item_confirmation_required':
+              setPendingConfirmations((prev) => {
+                if (prev.some((p) => p.pendingId === msg.pendingId)) return prev;
+                return [
+                  ...prev,
+                  {
+                    pendingId: msg.pendingId,
+                    originalCallId: msg.originalCallId,
+                    utteranceQuery: msg.utteranceQuery || msg.itemName,
+                    itemName: msg.itemName,
+                    quantityDisplay: msg.quantityDisplay,
+                    candidates: msg.candidates || [],
+                  },
+                ];
+              });
+              break;
+
+            case 'confirmation_result':
+              if (msg.status === 'ok') {
+                setPendingConfirmations((prev) => prev.filter((p) => p.pendingId !== msg.pendingId));
+                const activeId = sessionRef.current?.sessionId;
+                if (activeId) {
+                  fetchSessionItems(activeId);
+                }
+              } else {
+                setPendingConfirmations((prev) =>
+                  prev.map((p) =>
+                    p.pendingId === msg.pendingId
+                      ? { ...p, error: msg.message || 'Confirmation failed.', isConfirming: false }
+                      : p
+                  )
+                );
+              }
+              break;
+
+            case 'pending_dismissed':
+              setPendingConfirmations((prev) => prev.filter((p) => p.pendingId !== msg.pendingId));
+              break;
+
             case 'session_updated':
               setSession(msg.session);
               sessionRef.current = msg.session;
+              setPendingConfirmations([]);
               if (msg.session?.sessionId) {
                 fetchSessionItems(msg.session.sessionId);
               }
               break;
 
+            case 'bill_items_changed':
+              // Secure Realtime Event (Option A): Server broadcasts changes over authenticated WebSocket
+              if (!msg.sessionId || msg.sessionId === sessionRef.current?.sessionId) {
+                const activeId = sessionRef.current?.sessionId || msg.sessionId;
+                if (activeId) {
+                  fetchSessionItems(activeId);
+                }
+              }
+              break;
+
             case 'error':
               console.error('[App] Server error message:', msg.message);
+              if (processingWatchdogRef.current) {
+                clearTimeout(processingWatchdogRef.current);
+                processingWatchdogRef.current = null;
+              }
+              if (msg.code === 'DB_CONNECTION_FAILED') {
+                setIsDbOffline(true);
+              }
               setAmbiguityState({
                 type: 'error',
                 message: msg.message || 'Server error',
@@ -249,6 +389,17 @@ export default function KiranaBillingApp() {
         console.warn('[App] WebSocket closed. Reconnecting in 2s...');
         setWsConnected(false);
         setGeminiReady(false);
+        if (processingWatchdogRef.current) {
+          clearTimeout(processingWatchdogRef.current);
+          processingWatchdogRef.current = null;
+        }
+        if (isPressingMic.current) {
+          isPressingMic.current = false;
+          if (recorderRef.current) {
+            recorderRef.current.cancel();
+          }
+          setMicState('idle');
+        }
         reconnectTimer = setTimeout(connectWebSocket, 2000);
       };
 
@@ -267,57 +418,39 @@ export default function KiranaBillingApp() {
     };
   }, [shopPin, fetchSessionItems]);
 
-  // Supabase Realtime Subscription (Single Source of Truth)
-  useEffect(() => {
-    if (!session?.sessionId) return;
-
-    const supabase = getBrowserSupabase();
-    if (!supabase) return;
-
-    console.log(`[Realtime] Subscribing to session items: ${session.sessionId}`);
-    const channel = supabase
-      .channel(`live_bill:${session.sessionId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'session_items',
-          filter: `session_id=eq.${session.sessionId}`,
-        },
-        (payload) => {
-          console.log('[Realtime] Item change received:', payload);
-          fetchSessionItems(session.sessionId);
-        }
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'sessions',
-          filter: `id=eq.${session.sessionId}`,
-        },
-        (payload: any) => {
-          console.log('[Realtime] Session change received:', payload);
-          if (payload.new) {
-            setSubtotal(payload.new.subtotal || 0);
-            setSession((prev) => (prev ? { ...prev, status: payload.new.status } : null));
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [session?.sessionId, fetchSessionItems]);
+  // Secure Realtime Event Flow (Option A):
+  // Customer bill rows and totals are broadcast over the PIN-authenticated WebSocket connection
+  // (events: 'tool_result', 'session_updated', 'bill_items_changed'). Direct browser Supabase
+  // Realtime subscriptions on billing tables are closed to protect customer privacy.
 
   const isPressingMic = useRef<boolean>(false);
 
   // Audio Recording (Hold-to-Talk)
+  const cancelRecording = useCallback(async () => {
+    finishTurnTelemetry();
+    if (processingWatchdogRef.current) {
+      clearTimeout(processingWatchdogRef.current);
+      processingWatchdogRef.current = null;
+    }
+    if (!isPressingMic.current) return;
+    isPressingMic.current = false;
+
+    try {
+      if (recorderRef.current) {
+        recorderRef.current.cancel();
+      }
+      setMicState('idle');
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'mic_cancel' }));
+      }
+    } catch (err) {
+      console.error('[Mic] Error cancelling recorder:', err);
+      setMicState('idle');
+    }
+  }, [finishTurnTelemetry]);
+
   const startRecording = useCallback(async () => {
-    if (isPressingMic.current) return;
+    if (isPressingMic.current || isDbOffline) return;
     isPressingMic.current = true;
 
     try {
@@ -333,6 +466,10 @@ export default function KiranaBillingApp() {
       // Warm Web Audio recorder
       if (!recorderRef.current) {
         recorderRef.current = new PcmAudioRecorder();
+        recorderRef.current.setOnDeviceChange(async () => {
+          const devs = await PcmAudioRecorder.getAudioInputDevices();
+          setAvailableDevices(devs);
+        });
       }
 
       await recorderRef.current.start(
@@ -342,15 +479,24 @@ export default function KiranaBillingApp() {
           }
         },
         (vol) => setVolumeLevel(vol),
-        (interim) => setInterimTranscript(interim)
+        (interim) => setInterimTranscript(interim),
+        selectedDeviceId || undefined
       );
     } catch (err: any) {
       console.error('[Mic] Failed to start audio recording:', err);
       isPressingMic.current = false;
       setMicState('idle');
       playEarcon('warning');
+      setAmbiguityState({
+        type: 'error',
+        message: 'Microphone access failed. Please check permissions.',
+      });
+      // Close open turn on server if mic_start was already sent
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'mic_cancel' }));
+      }
     }
-  }, []);
+  }, [isDbOffline, selectedDeviceId]);
 
   const stopRecording = useCallback(async () => {
     if (!isPressingMic.current) return;
@@ -359,6 +505,31 @@ export default function KiranaBillingApp() {
     try {
       playEarcon('stop');
       setMicState('processing');
+
+      // Start turn latency measurement and 2-second slow network indicator
+      micReleaseTimeRef.current = Date.now();
+      if (slowWatchdogRef.current) clearTimeout(slowWatchdogRef.current);
+      slowWatchdogRef.current = setTimeout(() => {
+        setIsTurnSlow(true);
+      }, 2000);
+
+      // 8-second processing watchdog timer
+      if (processingWatchdogRef.current) {
+        clearTimeout(processingWatchdogRef.current);
+      }
+      processingWatchdogRef.current = setTimeout(() => {
+        console.warn('[Mic] Processing watchdog timed out after 8s');
+        finishTurnTelemetry();
+        setMicState('idle');
+        playEarcon('warning');
+        setAmbiguityState({
+          type: 'error',
+          message: 'Voice decoding timed out / आवाज़ डिकोड नहीं हो सकी. Please speak again.',
+        });
+        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: 'mic_cancel' }));
+        }
+      }, 8000);
 
       let telemetry = { audioMsSent: 0, prerollMs: 0 };
       // Stop recorder: captures 300ms tail, flushes worklet, awaits flush ack
@@ -375,10 +546,29 @@ export default function KiranaBillingApp() {
         }));
       }
     } catch (err) {
+      finishTurnTelemetry();
+      if (processingWatchdogRef.current) {
+        clearTimeout(processingWatchdogRef.current);
+        processingWatchdogRef.current = null;
+      }
       console.error('[Mic] Error stopping recorder:', err);
       setMicState('idle');
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'mic_cancel' }));
+      }
     }
-  }, []);
+  }, [finishTurnTelemetry]);
+
+  // Cancel recording on window blur (e.g. app switch or user clicks outside browser)
+  useEffect(() => {
+    const handleBlur = () => {
+      if (isPressingMic.current) {
+        cancelRecording();
+      }
+    };
+    window.addEventListener('blur', handleBlur);
+    return () => window.removeEventListener('blur', handleBlur);
+  }, [cancelRecording]);
 
   // Bill Actions
   const handleCloseBill = useCallback(() => {
@@ -388,6 +578,7 @@ export default function KiranaBillingApp() {
   }, []);
 
   const handleStartNewBill = useCallback(() => {
+    setPendingConfirmations([]);
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'start_new_bill' }));
     }
@@ -399,13 +590,87 @@ export default function KiranaBillingApp() {
     }
   }, []);
 
-  const handleCandidateSelect = useCallback((candidateName: string) => {
-    const qty = ambiguityState?.spokenQuantity || '1';
-    setAmbiguityState(null);
-    handleSendTextPrompt(`${candidateName} ${qty}`);
-  }, [handleSendTextPrompt, ambiguityState]);
+  const handleManualAddItem = useCallback(async (itemName: string, quantityText: string) => {
+    const activeSessionId = session?.sessionId || sessionRef.current?.sessionId;
+    if (!activeSessionId) {
+      throw new Error('No active bill. Please start or open a bill first.');
+    }
 
-  // Keyboard Hotkey support for Counter Keyboard (Spacebar, T, N, Esc, 1-9)
+    const res = await fetch('/api/session-items', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-shop-pin': shopPin,
+      },
+      body: JSON.stringify({
+        sessionId: activeSessionId,
+        itemName,
+        quantityText,
+      }),
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `Failed to add item (HTTP ${res.status})`);
+    }
+
+    // Refresh bill items
+    await fetchSessionItems(activeSessionId);
+    playEarcon('chime');
+  }, [session, shopPin, fetchSessionItems]);
+
+  const handleSelectPendingCandidate = useCallback((pendingId: string, candidateId: string) => {
+    setPendingConfirmations((prev) =>
+      prev.map((item) =>
+        item.pendingId === pendingId
+          ? { ...item, selectedCandidateId: candidateId, error: undefined }
+          : item
+      )
+    );
+  }, []);
+
+  const handleConfirmPendingItem = useCallback((pendingId: string, candidateId: string) => {
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      setPendingConfirmations((prev) =>
+        prev.map((item) =>
+          item.pendingId === pendingId
+            ? { ...item, error: 'Cannot confirm: WebSocket is disconnected.' }
+            : item
+        )
+      );
+      return;
+    }
+
+    setPendingConfirmations((prev) =>
+      prev.map((item) =>
+        item.pendingId === pendingId
+          ? { ...item, isConfirming: true, error: undefined }
+          : item
+      )
+    );
+
+    wsRef.current.send(
+      JSON.stringify({
+        type: 'confirm_pending_item',
+        pendingId,
+        selectedCandidateId: candidateId,
+      })
+    );
+  }, []);
+
+  const handleDismissPendingItem = useCallback((pendingId: string) => {
+    setPendingConfirmations((prev) => prev.filter((item) => item.pendingId !== pendingId));
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'dismiss_pending_item',
+          pendingId,
+        })
+      );
+    }
+  }, []);
+
+  // Keyboard Hotkey support for Counter Keyboard (Spacebar, T, N, Esc, Enter, 1-9)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Ignore if user is currently typing in an input
@@ -416,6 +681,7 @@ export default function KiranaBillingApp() {
       // Spacebar: Hold-to-Talk
       if (e.code === 'Space' && !e.repeat && !isHoldingSpacebar.current) {
         e.preventDefault();
+        if (isDbOffline) return;
         isHoldingSpacebar.current = true;
         startRecording();
         return;
@@ -435,21 +701,38 @@ export default function KiranaBillingApp() {
         return;
       }
 
-      // 'Escape': Clear ambiguity/unrecognized banner
+      // 'Escape': Clear ambiguity/unrecognized banner or dismiss pending item
       if (e.key === 'Escape') {
         e.preventDefault();
-        setAmbiguityState(null);
+        if (pendingConfirmations.length > 0) {
+          handleDismissPendingItem(pendingConfirmations[0].pendingId);
+        } else {
+          setAmbiguityState(null);
+        }
         return;
       }
 
-      // Digit 1-9: Quick selection of ambiguity candidates
-      if (ambiguityState?.candidates && ambiguityState.candidates.length > 0) {
-        const num = parseInt(e.key, 10);
-        if (!isNaN(num) && num >= 1 && num <= ambiguityState.candidates.length) {
+      // 'Enter': Explicit confirmation of top pending item if candidate selected
+      if (e.key === 'Enter') {
+        if (pendingConfirmations.length > 0 && pendingConfirmations[0].selectedCandidateId) {
           e.preventDefault();
-          const selected = ambiguityState.candidates[num - 1];
-          if (selected) {
-            handleCandidateSelect(selected.canonical_name);
+          handleConfirmPendingItem(
+            pendingConfirmations[0].pendingId,
+            pendingConfirmations[0].selectedCandidateId
+          );
+          return;
+        }
+      }
+
+      // Digit 1-9: Select candidate on top pending item (does NOT confirm)
+      if (pendingConfirmations.length > 0) {
+        const topPending = pendingConfirmations[0];
+        const num = parseInt(e.key, 10);
+        if (!isNaN(num) && num >= 1 && num <= topPending.candidates.length) {
+          e.preventDefault();
+          const target = topPending.candidates[num - 1];
+          if (target) {
+            handleSelectPendingCandidate(topPending.pendingId, target.id);
           }
           return;
         }
@@ -471,7 +754,17 @@ export default function KiranaBillingApp() {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, [startRecording, stopRecording, handleCloseBill, handleStartNewBill, handleCandidateSelect, ambiguityState]);
+  }, [
+    startRecording,
+    stopRecording,
+    handleCloseBill,
+    handleStartNewBill,
+    handleSelectPendingCandidate,
+    handleConfirmPendingItem,
+    handleDismissPendingItem,
+    pendingConfirmations,
+    isDbOffline,
+  ]);
 
   // Row Edit & Delete
   const handleSaveItemEdit = async (
@@ -494,13 +787,20 @@ export default function KiranaBillingApp() {
           itemId: newItemId,
         }),
       });
-      if (res.ok && session?.sessionId) {
+
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.error || `Update failed with status ${res.status}`);
+      }
+
+      if (session?.sessionId) {
         fetchSessionItems(session.sessionId);
         playEarcon('chime');
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to update line item:', err);
       playEarcon('warning');
+      throw err;
     }
   };
 
@@ -510,15 +810,28 @@ export default function KiranaBillingApp() {
         method: 'DELETE',
         headers: { 'x-shop-pin': shopPin },
       });
-      if (res.ok && session?.sessionId) {
+
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.error || `Delete failed with status ${res.status}`);
+      }
+
+      if (session?.sessionId) {
         fetchSessionItems(session.sessionId);
         playEarcon('chime');
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to delete line item:', err);
       playEarcon('warning');
+      throw err;
     }
   };
+
+  const handleUndoLastItem = useCallback(async () => {
+    if (items.length === 0) return;
+    const lastItem = items[items.length - 1];
+    await handleDeleteItem(lastItem.id);
+  }, [items, shopPin, session?.sessionId, fetchSessionItems]);
 
   const handleSavePin = (newPin: string) => {
     setShopPin(newPin);
@@ -528,13 +841,44 @@ export default function KiranaBillingApp() {
   };
 
   const handleSwitchSession = (selectedSessionId: string) => {
+    setPendingConfirmations([]);
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'switch_session', sessionId: selectedSessionId }));
     }
   };
 
+  const handleReopenSession = async (sessionId: string, tokenNumber: number) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({
+        type: 'reopen_bill',
+        sessionId,
+        tokenNumber,
+      }));
+    } else {
+      try {
+        const res = await fetch('/api/sessions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-shop-pin': shopPin,
+          },
+          body: JSON.stringify({
+            action: 'reopen',
+            sessionId,
+            tokenNumber,
+          }),
+        });
+        if (res.ok) {
+          handleSwitchSession(sessionId);
+        }
+      } catch (err) {
+        console.error('Failed to reopen session:', err);
+      }
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col antialiased selection:bg-amber-200">
+    <div className="min-h-screen min-h-dvh bg-slate-100 flex flex-col antialiased selection:bg-amber-200">
       {/* 1. Counter Header Bar */}
       <Header
         session={session}
@@ -546,20 +890,110 @@ export default function KiranaBillingApp() {
           setIsRecentOpen(true);
         }}
         onOpenPin={() => setIsPinModalOpen(true)}
+        onOpenMergeModal={() => setIsMergeModalOpen(true)}
         hasValidPin={Boolean(shopPin)}
       />
 
       {/* 2. Main Billing Layout */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 pb-32 sm:pb-36">
+      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 pb-16 sm:pb-20">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Column: Live Bill Table (8 cols on lg) */}
           <div className="lg:col-span-8 space-y-4">
-            {/* Ambiguity / Unmapped Banner */}
+            {/* Database Offline Notice */}
+            {isDbOffline && (
+              <div className="bg-amber-50 border-2 border-amber-500/80 rounded-2xl p-4 shadow-sm text-slate-800 space-y-1.5 animate-in fade-in">
+                <div className="flex items-center gap-2 text-amber-800 font-bold text-sm">
+                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+                  <span>Authoritative Database Offline / डेटाबेस अनुपलब्ध</span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Supabase could not be reached. If your project was paused, please resume it in the Supabase Dashboard. Counter voice billing will automatically resume once the database connection reconnects.
+                </p>
+              </div>
+            )}
+
+            {/* Catalog Registration Notification Banner */}
+            {catalogNotification && (
+              <div className="bg-emerald-50 border-2 border-emerald-500/80 rounded-2xl p-4 shadow-sm text-slate-800 space-y-1.5 animate-in fade-in slide-in-from-top-2 duration-200">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-emerald-800 font-bold text-sm">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                    <span>Catalog Updated / सामान सूची में जोड़ा गया</span>
+                  </div>
+                  <button
+                    onClick={() => setCatalogNotification(null)}
+                    className="p-1 rounded-lg text-emerald-700/60 hover:text-emerald-900 hover:bg-emerald-100 transition-colors"
+                    title="Dismiss"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <p className="text-xs text-emerald-900 font-medium leading-relaxed">
+                  {catalogNotification.message}
+                </p>
+              </div>
+            )}
+
+            {/* Ambiguity & Pending Confirmations Banner */}
             <AmbiguityBanner
-              state={ambiguityState}
-              onSelectCandidate={handleCandidateSelect}
-              onDismiss={() => setAmbiguityState(null)}
+              pendingItems={pendingConfirmations}
+              onSelectCandidate={handleSelectPendingCandidate}
+              onConfirmItem={handleConfirmPendingItem}
+              onDismissItem={handleDismissPendingItem}
+              alertState={ambiguityState}
+              onDismissAlert={() => setAmbiguityState(null)}
+              onAddUnknownItem={(query) =>
+                setUnknownItemModal({
+                  isOpen: true,
+                  itemName: query || '',
+                  quantityText: '1 packet',
+                  quantity: 1,
+                  unit: 'packet',
+                })
+              }
             />
+
+            {/* Active Bill Customer & State Bar */}
+            {session && (
+              <div className="bg-white rounded-2xl border border-slate-200/90 px-4 py-2.5 shadow-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-sm font-black text-slate-900 font-mono">
+                    Token #{session.customerNumber}
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${
+                      session.status === 'open'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : session.status === 'resumed'
+                        ? 'bg-blue-100 text-blue-800'
+                        : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {session.status === 'finalized' || session.status === 'closed' ? 'Finalized (Read-only)' : session.status}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <CustomerNameField
+                    sessionId={session.sessionId}
+                    initialName={session.customerName}
+                    isReadOnly={session.status === 'finalized' || session.status === 'closed'}
+                    pin={shopPin}
+                    onNameUpdated={(newName) => {
+                      setSession((prev) => (prev ? { ...prev, customerName: newName } : null));
+                    }}
+                  />
+                  {(session.status === 'finalized' || session.status === 'closed') && (
+                    <button
+                      onClick={() => handleReopenSession(session.sessionId, session.customerNumber)}
+                      className="text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded-lg transition-all"
+                    >
+                      Reopen Bill
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Bill Table */}
             <BillTable
@@ -567,22 +1001,43 @@ export default function KiranaBillingApp() {
               onEditItem={(item) => setEditingItem(item)}
               onDeleteItem={handleDeleteItem}
               onQuickSimulate={handleSendTextPrompt}
+              isClosed={session?.status === 'finalized' || session?.status === 'closed'}
             />
           </div>
 
-          {/* Right Column: Ergo Controls (4 cols on lg) */}
-          <div className="lg:col-span-4 lg:sticky lg:top-6">
+          {/* Right Column: Ergo Controls (4 cols on lg, internally scrollable if viewport is short) */}
+          <div className="lg:col-span-4 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2.5rem)] lg:overflow-y-auto lg:overscroll-contain pr-1">
             <BillingControls
               session={session}
               itemsCount={items.length}
               subtotal={subtotal}
               micState={micState}
               volumeLevel={volumeLevel}
+              isTurnSlow={isTurnSlow}
+              lastLatencyMs={lastLatencyMs}
               onStartRecording={startRecording}
               onStopRecording={stopRecording}
+              onCancelRecording={cancelRecording}
               onCloseBill={handleCloseBill}
+              onReopenBill={() => session && handleReopenSession(session.sessionId, session.customerNumber)}
+              onUndoLastItem={handleUndoLastItem}
               onStartNewBill={handleStartNewBill}
               onSendTextPrompt={handleSendTextPrompt}
+              availableDevices={availableDevices}
+              selectedDeviceId={selectedDeviceId}
+              onSelectDevice={handleSelectDevice}
+              isDbOffline={isDbOffline}
+              shopPin={shopPin}
+              onManualAddItem={handleManualAddItem}
+              onOpenUnknownItemModal={(itemName) =>
+                setUnknownItemModal({
+                  isOpen: true,
+                  itemName,
+                  quantityText: '1 packet',
+                  quantity: 1,
+                  unit: 'packet',
+                })
+              }
             />
           </div>
         </div>
@@ -596,6 +1051,8 @@ export default function KiranaBillingApp() {
         lastAiThought={lastAiThought}
         volumeLevel={volumeLevel}
         history={voiceHistory}
+        isTurnSlow={isTurnSlow}
+        lastLatencyMs={lastLatencyMs}
       />
 
       {/* 4. Modals & Drawers */}
@@ -609,9 +1066,26 @@ export default function KiranaBillingApp() {
       <RecentBillsDrawer
         isOpen={isRecentOpen}
         onClose={() => setIsRecentOpen(false)}
-        sessions={recentSessions}
+        pin={shopPin}
         activeSessionId={session?.sessionId}
         onSelectSession={handleSwitchSession}
+        onReopenSession={handleReopenSession}
+      />
+
+      <AddUnknownItemModal
+        isOpen={Boolean(unknownItemModal?.isOpen)}
+        onClose={() => setUnknownItemModal(null)}
+        sessionId={session?.sessionId}
+        pin={shopPin}
+        initialItemName={unknownItemModal?.itemName}
+        initialQuantityText={unknownItemModal?.quantityText}
+        initialQuantity={unknownItemModal?.quantity}
+        initialUnit={unknownItemModal?.unit}
+        onSuccess={() => {
+          if (session?.sessionId) {
+            fetchSessionItems(session.sessionId);
+          }
+        }}
       />
 
       <PinModal
@@ -619,6 +1093,18 @@ export default function KiranaBillingApp() {
         onClose={() => setIsPinModalOpen(false)}
         currentPin={shopPin}
         onSavePin={handleSavePin}
+      />
+
+      <CatalogMergeModal
+        isOpen={isMergeModalOpen}
+        onClose={() => setIsMergeModalOpen(false)}
+        sessionId={session?.sessionId}
+        pin={shopPin}
+        onSuccess={() => {
+          if (session?.sessionId) {
+            fetchSessionItems(session.sessionId);
+          }
+        }}
       />
     </div>
   );

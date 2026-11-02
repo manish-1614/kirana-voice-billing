@@ -14,19 +14,46 @@
  */
 
 import { getServerSupabase } from './supabase/server';
-import { resolveItem, ResolveResult, ResolvedItem } from './item-resolver';
+import { resolveItem, ResolveResult, ResolvedItem, trigramSimilarity } from './item-resolver';
 import { parseSpokenQuantity, CatalogUnitType, getUnitCategory } from './quantity-parser';
 import { parsePricePhrase } from './price-parser';
 import { EarconType } from './audio/earcon';
+import { CatalogItem, addDynamicCatalogItem, clearDynamicCatalogItems, getAllCatalogItems } from './catalog-data';
+import { claimPendingConfirmation } from './pending-item-confirmations';
+import { calculateLineTotal, inferSellingMode, SellingMode } from './billing/pricing';
 
-// Shared in-memory store for fallback/offline mode
+// Shared in-memory store for fallback/offline/test mode
+export interface InMemorySessionRecord extends SessionContext {
+  subtotal: number;
+  createdAt: string;
+}
+
 export const IN_MEMORY_SESSION_ITEMS = new Map<string, any[]>();
+export const IN_MEMORY_SESSIONS = new Map<string, InMemorySessionRecord>();
+export const IN_MEMORY_CATALOG_PRICES = new Map<string, number>();
+export const IN_MEMORY_PRICE_HISTORY: Array<{
+  item_id: string;
+  old_price: number;
+  new_price: number;
+  created_at: string;
+}> = [];
+let inMemoryTokenCounter = 0;
+
+export function resetInMemoryStore(): void {
+  IN_MEMORY_SESSION_ITEMS.clear();
+  IN_MEMORY_SESSIONS.clear();
+  IN_MEMORY_CATALOG_PRICES.clear();
+  IN_MEMORY_PRICE_HISTORY.length = 0;
+  inMemoryTokenCounter = 0;
+  clearDynamicCatalogItems();
+}
 
 export interface SessionContext {
   sessionId: string;
   customerNumber: number;
   sessionDate: string;
-  status: 'open' | 'closed' | 'resumed';
+  status: 'open' | 'closed' | 'resumed' | 'finalized';
+  customerName?: string | null;
 }
 
 export interface ToolExecutionResult {
@@ -43,7 +70,7 @@ export interface ToolExecutionResult {
 export const GEMINI_TOOL_DECLARATIONS = [
   {
     name: 'add_line_item',
-    description: 'Append a priced line item to the active bill when the shopkeeper names one item and a quantity.',
+    description: 'Append a priced line item to the active bill when the shopkeeper names one item and a customer purchase quantity. Do NOT call this if the shopkeeper specifies a unit rate to add or register a product (e.g. "120 rupya kilo add karo", "urad dal ko add karo - 120 rupya kilo") — call register_catalog_item instead.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -102,7 +129,15 @@ export const GEMINI_TOOL_DECLARATIONS = [
   },
   {
     name: 'close_bill',
-    description: 'Compute the total and close the active session on "total batao" / "bill complete".',
+    description: 'Compute the total and finalize the active session on "total batao" / "bill complete" / "finalize bill".',
+    parameters: {
+      type: 'OBJECT',
+      properties: {},
+    },
+  },
+  {
+    name: 'finalize_bill',
+    description: 'Finalize and lock the active bill session on "finalize bill" / "bill finalize karo".',
     parameters: {
       type: 'OBJECT',
       properties: {},
@@ -123,6 +158,20 @@ export const GEMINI_TOOL_DECLARATIONS = [
     },
   },
   {
+    name: 'reopen_bill',
+    description: 'Reopen a finalized bill session so it can be resumed and edited, e.g. "token 12 reopen karo".',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        token_number: {
+          type: 'INTEGER',
+          description: 'Today\'s customer token number to reopen.',
+        },
+      },
+      required: ['token_number'],
+    },
+  },
+  {
     name: 'start_new_bill',
     description: 'Start a new customer session on "naya bill" / "agli bill".',
     parameters: {
@@ -130,23 +179,69 @@ export const GEMINI_TOOL_DECLARATIONS = [
       properties: {},
     },
   },
+  {
+    name: 'register_catalog_item',
+    description: 'Register a new grocery item into the store catalog with its canonical name, unit price, and unit type when the shopkeeper states a product name with a unit rate to add or register (e.g. "urad dal ko add karo - 120 rupya kilo", "urad dal ko add karo 120 rupya kilo", "urad dal 120 rupya kilo add karo", "naya item register karo urad dal 120 rupaye kilo"), even if a customer bill is currently active. Do NOT call this for billing an item with a customer purchase quantity (e.g. "urad dal 1 kilo").',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        item_name: {
+          type: 'STRING',
+          description: 'Spoken canonical item name, romanized Hinglish (e.g. "urad dal", "besan", "surf excel 1kg").',
+        },
+        alias_text: {
+          type: 'STRING',
+          description: 'Optional spoken alias phrase if distinct from item_name (e.g. "urad", "kaali dal"). Defaults to item_name if omitted.',
+        },
+        price_text: {
+          type: 'STRING',
+          description: 'Spoken unit price or phrase (e.g. "120", "120 rupya", "sau rupaye"). Must be greater than 0.',
+        },
+        unit_type: {
+          type: 'STRING',
+          description: 'The unit basis for this item.',
+          enum: ['kg', 'g', 'litre', 'piece', 'packet'],
+        },
+      },
+      required: ['item_name', 'price_text', 'unit_type'],
+    },
+  },
 ];
 
 /**
  * Fetches the active open session or creates the first session of the day
  */
-export async function getOrCreateActiveSession(requestedSessionId?: string): Promise<SessionContext> {
-  const supabase = getServerSupabase();
+export async function getOrCreateActiveSession(
+  requestedSessionId?: string,
+  supabaseClient?: any
+): Promise<SessionContext> {
+  const supabase = supabaseClient !== undefined ? supabaseClient : getServerSupabase();
   const todayIST = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
   if (!supabase) {
     // In-memory fallback if running without Supabase credentials
-    return {
-      sessionId: requestedSessionId || 'mock-session-001',
-      customerNumber: 1,
-      sessionDate: todayIST,
-      status: 'open',
-    };
+    if (requestedSessionId && IN_MEMORY_SESSIONS.has(requestedSessionId)) {
+      const s = IN_MEMORY_SESSIONS.get(requestedSessionId)!;
+      return {
+        sessionId: s.sessionId,
+        customerNumber: s.customerNumber,
+        sessionDate: s.sessionDate,
+        status: s.status,
+        customerName: s.customerName || null,
+      };
+    }
+    for (const s of IN_MEMORY_SESSIONS.values()) {
+      if (s.sessionDate === todayIST && (s.status === 'open' || s.status === 'resumed')) {
+        return {
+          sessionId: s.sessionId,
+          customerNumber: s.customerNumber,
+          sessionDate: s.sessionDate,
+          status: s.status,
+          customerName: s.customerName || null,
+        };
+      }
+    }
+    return createNewSession(null, todayIST);
   }
 
   // 1. If explicit sessionId is requested, verify and return it
@@ -163,6 +258,7 @@ export async function getOrCreateActiveSession(requestedSessionId?: string): Pro
         customerNumber: session.customer_number,
         sessionDate: session.session_date,
         status: session.status,
+        customerName: session.customer_name || null,
       };
     }
   }
@@ -183,6 +279,7 @@ export async function getOrCreateActiveSession(requestedSessionId?: string): Pro
       customerNumber: openSession.customer_number,
       sessionDate: openSession.session_date,
       status: openSession.status,
+      customerName: openSession.customer_name || null,
     };
   }
 
@@ -194,15 +291,25 @@ export async function getOrCreateActiveSession(requestedSessionId?: string): Pro
  * Creates a brand new daily sequential session
  */
 export async function createNewSession(supabaseClient?: any, todayIST?: string): Promise<SessionContext> {
-  const supabase = supabaseClient || getServerSupabase();
+  const supabase = supabaseClient !== undefined ? supabaseClient : getServerSupabase();
   const dateStr = todayIST || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
   if (!supabase) {
-    return {
-      sessionId: `mock-session-${Date.now()}`,
-      customerNumber: 1,
+    inMemoryTokenCounter += 1;
+    const newSession: InMemorySessionRecord = {
+      sessionId: `mock-session-${Date.now()}-${inMemoryTokenCounter}`,
+      customerNumber: inMemoryTokenCounter,
       sessionDate: dateStr,
       status: 'open',
+      subtotal: 0.00,
+      createdAt: new Date().toISOString(),
+    };
+    IN_MEMORY_SESSIONS.set(newSession.sessionId, newSession);
+    return {
+      sessionId: newSession.sessionId,
+      customerNumber: newSession.customerNumber,
+      sessionDate: newSession.sessionDate,
+      status: newSession.status,
     };
   }
 
@@ -211,7 +318,11 @@ export async function createNewSession(supabaseClient?: any, todayIST?: string):
     p_date: dateStr,
   });
 
-  const customerNumber = (!tokenError && typeof nextToken === 'number') ? nextToken : 1;
+  if (tokenError || typeof nextToken !== 'number') {
+    throw new Error(`Failed to allocate sequential customer token for ${dateStr}: ${tokenError?.message || 'Invalid token response'}`);
+  }
+
+  const customerNumber = nextToken;
 
   const { data: newSession, error: insertError } = await supabase
     .from('sessions')
@@ -242,9 +353,10 @@ export async function createNewSession(supabaseClient?: any, todayIST?: string):
 export async function dispatchToolCall(
   toolName: string,
   args: any,
-  context: SessionContext
+  context: SessionContext,
+  supabaseClient?: any
 ): Promise<ToolExecutionResult> {
-  const supabase = getServerSupabase();
+  const supabase = supabaseClient !== undefined ? supabaseClient : getServerSupabase();
 
   switch (toolName) {
     case 'add_line_item':
@@ -254,16 +366,21 @@ export async function dispatchToolCall(
       return handleEditLastLineItem(args, context, supabase);
 
     case 'update_catalog_price':
-      return handleUpdateCatalogPrice(args, supabase);
+      return handleUpdateCatalogPrice(args, context, supabase);
 
+    case 'finalize_bill':
     case 'close_bill':
-      return handleCloseBill(context, supabase);
+      return handleFinalizeBill(context, supabase);
 
+    case 'reopen_bill':
     case 'open_session':
       return handleOpenSession(args, context, supabase);
 
     case 'start_new_bill':
       return handleStartNewBill(context, supabase);
+
+    case 'register_catalog_item':
+      return handleRegisterCatalogItem(args, supabase);
 
     default:
       return {
@@ -290,6 +407,31 @@ async function handleAddLineItem(
     };
   }
 
+  // Authoritative server-side status check: reject mutations on finalized / closed bills
+  let activeStatus = context.status;
+  if (supabase) {
+    try {
+      const selectBuilder = supabase.from('sessions')?.select('status');
+      if (typeof selectBuilder?.eq === 'function') {
+        const { data: dbSess } = await selectBuilder.eq('id', context.sessionId).maybeSingle();
+        if (dbSess?.status) activeStatus = dbSess.status;
+      }
+    } catch {
+      // Retain context.status if mock client does not mock sessions
+    }
+  } else {
+    const memSess = IN_MEMORY_SESSIONS.get(context.sessionId);
+    if (memSess) activeStatus = memSess.status;
+  }
+
+  if (activeStatus === 'finalized' || activeStatus === 'closed') {
+    return {
+      status: 'error',
+      message: 'Cannot add items to a finalized bill session.',
+      earcon: 'warning',
+    };
+  }
+
   const cleanItemName = (args.item_name || '').trim();
   const cleanQuantityText = (args.quantity_text || '').trim();
 
@@ -302,7 +444,7 @@ async function handleAddLineItem(
   }
 
   // 1. Resolve item via tiered matching
-  const resolveRes: ResolveResult = await resolveItem(cleanItemName);
+  const resolveRes: ResolveResult = await resolveItem(cleanItemName, { supabaseClient: supabase });
 
   if (resolveRes.status === 'not_found') {
     return {
@@ -338,47 +480,69 @@ async function handleAddLineItem(
   const parseRes = parseSpokenQuantity(cleanQuantityText, targetUnit);
 
   if (!parseRes.valid) {
-    // If the resolved item has a variant group with alternative variants, check if another variant in the group matches the requested unit category
-    if (resolved.available_variants && resolved.available_variants.length > 1) {
-      const compatibleVariants = resolved.available_variants.filter((v) => {
-        const cat = getUnitCategory(v.unit_type as CatalogUnitType);
-        return cat === parseRes.category;
-      });
+    if (parseRes.error === 'UNIT_MISMATCH') {
+      // If the resolved item has a variant group with alternative variants, check if another variant in the group matches the requested unit category
+      if (resolved.available_variants && resolved.available_variants.length > 1) {
+        const compatibleVariants = resolved.available_variants.filter((v) => {
+          const cat = getUnitCategory(v.unit_type as CatalogUnitType);
+          return cat === parseRes.category;
+        });
 
-      if (compatibleVariants.length > 0) {
-        return {
-          status: 'ambiguous',
-          message: `"${resolved.canonical_name}" is sold in ${resolved.unit_type}. Did you mean ${compatibleVariants.map((v) => v.canonical_name).join(' or ')}?`,
-          earcon: 'warning',
-          data: {
-            query: args.item_name,
-            spokenQuantity: cleanQuantityText,
-            candidates: resolved.available_variants.map((v) => ({
-              id: v.id,
-              canonical_name: v.canonical_name,
-              unit_type: v.unit_type,
-              current_price: v.current_price,
-            })),
-          },
-        };
+        if (compatibleVariants.length > 0) {
+          return {
+            status: 'ambiguous',
+            message: `"${resolved.canonical_name}" is sold in ${resolved.unit_type}. Did you mean ${compatibleVariants.map((v) => v.canonical_name).join(' or ')}?`,
+            earcon: 'warning',
+            data: {
+              query: args.item_name,
+              spokenQuantity: cleanQuantityText,
+              candidates: resolved.available_variants.map((v) => ({
+                id: v.id,
+                canonical_name: v.canonical_name,
+                unit_type: v.unit_type,
+                current_price: v.current_price,
+              })),
+            },
+          };
+        }
       }
+
+      return {
+        status: 'unit_mismatch',
+        message: parseRes.errorMessage || `Unit mismatch for ${resolved.canonical_name}`,
+        earcon: 'warning',
+        data: {
+          item: resolved.canonical_name,
+          spokenQuantity: cleanQuantityText,
+          expectedCategory: parseRes.category,
+        },
+      };
     }
 
     return {
-      status: 'unit_mismatch',
-      message: parseRes.errorMessage || `Unit mismatch for ${resolved.canonical_name}`,
+      status: 'error',
+      message: parseRes.errorMessage || `Invalid quantity: "${cleanQuantityText}"`,
       earcon: 'warning',
       data: {
-        item: resolved.canonical_name,
+        error_code: parseRes.error,
         spokenQuantity: cleanQuantityText,
-        expectedCategory: parseRes.category,
       },
+    };
+  }
+
+  if (parseRes.normalizedQuantity <= 0) {
+    return {
+      status: 'error',
+      message: `Quantity must be greater than zero. Received: "${cleanQuantityText}"`,
+      earcon: 'warning',
     };
   }
 
   // 3. Snapshot unit price at add-time (mid-bill price immutability per HLD §3.10)
   let isOverride = false;
-  let unitPriceUsed = resolved.current_price;
+  let unitPriceUsed = (!supabase && IN_MEMORY_CATALOG_PRICES.has(resolved.id))
+    ? IN_MEMORY_CATALOG_PRICES.get(resolved.id)!
+    : resolved.current_price;
 
   if (args.price_override !== undefined && args.price_override !== null && args.price_override !== '') {
     const parsePriceRes = parsePricePhrase(args.price_override);
@@ -394,8 +558,15 @@ async function handleAddLineItem(
     unitPriceUsed = overridePrice;
   }
 
-  // Calculate line total: normalizedQuantity * unitPrice, rounded to 2 decimal places
-  const lineTotal = Math.round(parseRes.normalizedQuantity * unitPriceUsed * 100) / 100;
+  // Centralized line total calculation (loose-weight ceiling rules apply)
+  const resolvedSellingMode = (resolved as any).selling_mode || inferSellingMode(parseRes.targetUnit, (resolved as any).category);
+  const lineTotal = calculateLineTotal({
+    sellingMode: resolvedSellingMode,
+    unit: parseRes.targetUnit,
+    quantity: parseRes.normalizedQuantity,
+    unitPrice: unitPriceUsed,
+    isPriceOverride: isOverride,
+  });
 
   // 4. Insert row into session_items
   if (supabase) {
@@ -468,6 +639,11 @@ async function handleAddLineItem(
   existing.push(fallbackItem);
   IN_MEMORY_SESSION_ITEMS.set(context.sessionId, existing);
 
+  const sessionRecord = IN_MEMORY_SESSIONS.get(context.sessionId);
+  if (sessionRecord) {
+    sessionRecord.subtotal = Math.round((sessionRecord.subtotal + lineTotal) * 100) / 100;
+  }
+
   return {
     status: 'ok',
     message: `Added ${parseRes.spokenLabel} ${resolved.canonical_name}`,
@@ -496,6 +672,30 @@ async function handleEditLastLineItem(
   context: SessionContext,
   supabase: any
 ): Promise<ToolExecutionResult> {
+  // Authoritative server-side status check: reject mutations on finalized / closed bills
+  let activeStatus = context.status;
+  if (supabase) {
+    try {
+      const selectBuilder = supabase.from('sessions')?.select('status');
+      if (typeof selectBuilder?.eq === 'function') {
+        const { data: dbSess } = await selectBuilder.eq('id', context.sessionId).maybeSingle();
+        if (dbSess?.status) activeStatus = dbSess.status;
+      }
+    } catch {
+      // Retain context.status if mock client does not mock sessions
+    }
+  } else {
+    const memSess = IN_MEMORY_SESSIONS.get(context.sessionId);
+    if (memSess) activeStatus = memSess.status;
+  }
+
+  if (activeStatus === 'finalized' || activeStatus === 'closed') {
+    return {
+      status: 'error',
+      message: 'Cannot mutate items in a finalized bill session.',
+      earcon: 'warning',
+    };
+  }
   if (!supabase) {
     const list = IN_MEMORY_SESSION_ITEMS.get(context.sessionId) || [];
     if (list.length === 0) {
@@ -506,20 +706,193 @@ async function handleEditLastLineItem(
       };
     }
     const lastItem = list[list.length - 1];
-    if (args.correction_type === 'delete_row') {
-      list.pop();
-      return {
-        status: 'ok',
-        message: `Removed ${lastItem.items?.canonical_name || lastItem.canonical_name || 'last item'} from bill.`,
-        earcon: 'chime',
-        data: { deleted_id: lastItem.id },
-      };
+
+    switch (args.correction_type) {
+      case 'delete_row': {
+        list.pop();
+        const sessionRecord = IN_MEMORY_SESSIONS.get(context.sessionId);
+        if (sessionRecord) {
+          sessionRecord.subtotal = Math.max(0, Math.round((sessionRecord.subtotal - lastItem.line_total) * 100) / 100);
+        }
+        return {
+          status: 'ok',
+          message: `Removed ${lastItem.items?.canonical_name || lastItem.canonical_name || 'last item'} from bill.`,
+          earcon: 'chime',
+          data: { deleted_id: lastItem.id },
+        };
+      }
+
+      case 'change_quantity': {
+        if (!args.new_value) {
+          return { status: 'error', message: 'Missing new quantity value', earcon: 'warning' };
+        }
+
+        const unitType = lastItem.items?.unit_type || lastItem.unit;
+        const parseRes = parseSpokenQuantity(args.new_value, unitType);
+
+        if (!parseRes.valid) {
+          return {
+            status: parseRes.error === 'UNIT_MISMATCH' ? 'unit_mismatch' : 'error',
+            message: parseRes.errorMessage || 'Invalid quantity format',
+            earcon: 'warning',
+            data: {
+              error_code: parseRes.error,
+              spokenQuantity: args.new_value,
+            },
+          };
+        }
+
+        if (parseRes.normalizedQuantity <= 0) {
+          return {
+            status: 'error',
+            message: `Quantity must be greater than zero. Received: "${args.new_value}"`,
+            earcon: 'warning',
+          };
+        }
+
+        const oldLineTotal = lastItem.line_total;
+        const sellingMode = (lastItem.items?.selling_mode as SellingMode) || inferSellingMode(parseRes.targetUnit, lastItem.items?.category);
+        const newLineTotal = calculateLineTotal({
+          sellingMode,
+          unit: parseRes.targetUnit,
+          quantity: parseRes.normalizedQuantity,
+          unitPrice: lastItem.unit_price_used,
+          isPriceOverride: lastItem.is_price_override,
+        });
+        lastItem.quantity = parseRes.normalizedQuantity;
+        lastItem.unit = parseRes.targetUnit;
+        lastItem.spoken_quantity_label = parseRes.spokenLabel;
+        lastItem.line_total = newLineTotal;
+
+        const sessionRecord = IN_MEMORY_SESSIONS.get(context.sessionId);
+        if (sessionRecord) {
+          sessionRecord.subtotal = Math.max(0, Math.round((sessionRecord.subtotal - oldLineTotal + newLineTotal) * 100) / 100);
+        }
+
+        return {
+          status: 'ok',
+          message: `Updated quantity to ${parseRes.spokenLabel} (Rs ${newLineTotal})`,
+          earcon: 'chime',
+          data: {
+            updated_id: lastItem.id,
+            quantity: parseRes.normalizedQuantity,
+            unit: parseRes.targetUnit,
+            line_total: newLineTotal,
+          },
+        };
+      }
+
+      case 'change_price': {
+        if (!args.new_value) {
+          return { status: 'error', message: 'Missing new price value', earcon: 'warning' };
+        }
+
+        const parsePriceRes = parsePricePhrase(args.new_value);
+        if (!parsePriceRes.valid) {
+          return { status: 'error', message: `Invalid price: "${args.new_value}". ${parsePriceRes.error || ''}`, earcon: 'warning' };
+        }
+        const parsedPrice = parsePriceRes.price!;
+
+        const oldLineTotal = lastItem.line_total;
+        const sellingMode = (lastItem.items?.selling_mode as SellingMode) || inferSellingMode(lastItem.unit, lastItem.items?.category);
+        const newLineTotal = calculateLineTotal({
+          sellingMode,
+          unit: lastItem.unit,
+          quantity: lastItem.quantity,
+          unitPrice: parsedPrice,
+          isPriceOverride: true,
+        });
+        lastItem.unit_price_used = parsedPrice;
+        lastItem.is_price_override = true;
+        lastItem.line_total = newLineTotal;
+
+        const sessionRecord = IN_MEMORY_SESSIONS.get(context.sessionId);
+        if (sessionRecord) {
+          sessionRecord.subtotal = Math.max(0, Math.round((sessionRecord.subtotal - oldLineTotal + newLineTotal) * 100) / 100);
+        }
+
+        return {
+          status: 'ok',
+          message: `Updated unit price to Rs ${parsedPrice} (Total: Rs ${newLineTotal})`,
+          earcon: 'chime',
+          data: {
+            updated_id: lastItem.id,
+            unit_price: parsedPrice,
+            line_total: newLineTotal,
+          },
+        };
+      }
+
+      case 'change_item': {
+        if (!args.new_value) {
+          return { status: 'error', message: 'Missing replacement item name', earcon: 'warning' };
+        }
+
+        const resolveRes = await resolveItem(args.new_value, { forceFallback: true });
+        if (resolveRes.status !== 'ok' || !resolveRes.item) {
+          return {
+            status: resolveRes.status,
+            message: `Could not resolve replacement item "${args.new_value}"`,
+            earcon: 'warning',
+            data: resolveRes.candidates,
+          };
+        }
+
+        const newItem = resolveRes.item;
+        const targetUnit = newItem.unit_type as CatalogUnitType;
+        const parseRes = parseSpokenQuantity(lastItem.spoken_quantity_label || `${lastItem.quantity} ${lastItem.unit}`, targetUnit);
+
+        if (!parseRes.valid) {
+          return {
+            status: 'unit_mismatch',
+            message: `Cannot switch to ${newItem.canonical_name}: unit mismatch (${lastItem.unit} -> ${targetUnit})`,
+            earcon: 'warning',
+          };
+        }
+
+        const oldLineTotal = lastItem.line_total;
+        const sellingMode = ((newItem as any).selling_mode as SellingMode) || inferSellingMode(parseRes.targetUnit, (newItem as any).category);
+        const newLineTotal = calculateLineTotal({
+          sellingMode,
+          unit: parseRes.targetUnit,
+          quantity: parseRes.normalizedQuantity,
+          unitPrice: newItem.current_price,
+          isPriceOverride: false,
+        });
+        lastItem.item_id = newItem.id;
+        lastItem.canonical_name = newItem.canonical_name;
+        lastItem.items = {
+          id: newItem.id,
+          canonical_name: newItem.canonical_name,
+          unit_type: targetUnit,
+          current_price: newItem.current_price,
+        };
+        lastItem.quantity = parseRes.normalizedQuantity;
+        lastItem.unit = parseRes.targetUnit;
+        lastItem.unit_price_used = newItem.current_price;
+        lastItem.is_price_override = false;
+        lastItem.line_total = newLineTotal;
+
+        const sessionRecord = IN_MEMORY_SESSIONS.get(context.sessionId);
+        if (sessionRecord) {
+          sessionRecord.subtotal = Math.max(0, Math.round((sessionRecord.subtotal - oldLineTotal + newLineTotal) * 100) / 100);
+        }
+
+        return {
+          status: 'ok',
+          message: `Changed item to ${newItem.canonical_name} (Total: Rs ${newLineTotal})`,
+          earcon: 'chime',
+          data: {
+            updated_id: lastItem.id,
+            canonical_name: newItem.canonical_name,
+            line_total: newLineTotal,
+            variant_group_id: newItem.variant_group_id,
+            variant_group_name: newItem.variant_group_name,
+            available_variants: newItem.available_variants,
+          },
+        };
+      }
     }
-    return {
-      status: 'ok',
-      message: `Updated last line item (${args.correction_type})`,
-      earcon: 'chime',
-    };
   }
 
   // Find the last row in the active session
@@ -568,13 +941,32 @@ async function handleEditLastLineItem(
 
       if (!parseRes.valid) {
         return {
-          status: 'unit_mismatch',
+          status: parseRes.error === 'UNIT_MISMATCH' ? 'unit_mismatch' : 'error',
           message: parseRes.errorMessage || 'Invalid quantity format',
+          earcon: 'warning',
+          data: {
+            error_code: parseRes.error,
+            spokenQuantity: args.new_value,
+          },
+        };
+      }
+
+      if (parseRes.normalizedQuantity <= 0) {
+        return {
+          status: 'error',
+          message: `Quantity must be greater than zero. Received: "${args.new_value}"`,
           earcon: 'warning',
         };
       }
 
-      const newLineTotal = Math.round(parseRes.normalizedQuantity * lastItem.unit_price_used * 100) / 100;
+      const sellingMode = (lastItem.items?.selling_mode as SellingMode) || inferSellingMode(parseRes.targetUnit, lastItem.items?.category);
+      const newLineTotal = calculateLineTotal({
+        sellingMode,
+        unit: parseRes.targetUnit,
+        quantity: parseRes.normalizedQuantity,
+        unitPrice: lastItem.unit_price_used,
+        isPriceOverride: lastItem.is_price_override,
+      });
 
       const { error: updateError } = await supabase
         .from('session_items')
@@ -614,7 +1006,14 @@ async function handleEditLastLineItem(
       }
       const parsedPrice = parsePriceRes.price!;
 
-      const newLineTotal = Math.round(lastItem.quantity * parsedPrice * 100) / 100;
+      const sellingMode = (lastItem.items?.selling_mode as SellingMode) || inferSellingMode(lastItem.unit, lastItem.items?.category);
+      const newLineTotal = calculateLineTotal({
+        sellingMode,
+        unit: lastItem.unit,
+        quantity: lastItem.quantity,
+        unitPrice: parsedPrice,
+        isPriceOverride: true,
+      });
 
       const { error: updateError } = await supabase
         .from('session_items')
@@ -669,7 +1068,14 @@ async function handleEditLastLineItem(
         };
       }
 
-      const newLineTotal = Math.round(parseRes.normalizedQuantity * newItem.current_price * 100) / 100;
+      const sellingMode = ((newItem as any).selling_mode as SellingMode) || inferSellingMode(parseRes.targetUnit, (newItem as any).category);
+      const newLineTotal = calculateLineTotal({
+        sellingMode,
+        unit: parseRes.targetUnit,
+        quantity: parseRes.normalizedQuantity,
+        unitPrice: newItem.current_price,
+        isPriceOverride: false,
+      });
 
       const { error: updateError } = await supabase
         .from('session_items')
@@ -705,10 +1111,23 @@ async function handleEditLastLineItem(
 }
 
 /**
+ * Detects whether a Supabase error is caused by a missing RPC in PostgREST's schema cache.
+ * When true, allows fallback to safe direct table operations using the service-role client.
+ * True runtime database errors (locks, deadlocks, check constraints) return false so they fail closed.
+ */
+function isSchemaCacheMissingFunction(error: any): boolean {
+  if (!error) return false;
+  if (error.code === 'PGRST202') return true;
+  const msg = (error.message || '').toLowerCase();
+  return msg.includes('could not find the function') && msg.includes('schema cache');
+}
+
+/**
  * Handler 3: update_catalog_price (with price_history audit trail)
  */
 async function handleUpdateCatalogPrice(
   args: { item_name: string; new_price: number | string },
+  context: SessionContext,
   supabase: any
 ): Promise<ToolExecutionResult> {
   const cleanItemName = (args.item_name || '').trim();
@@ -730,7 +1149,7 @@ async function handleUpdateCatalogPrice(
   }
   const newPrice = parsePriceRes.price!;
 
-  const resolveRes = await resolveItem(cleanItemName);
+  const resolveRes = await resolveItem(cleanItemName, { supabaseClient: supabase });
   if (resolveRes.status !== 'ok' || !resolveRes.item) {
     return {
       status: resolveRes.status,
@@ -740,30 +1159,145 @@ async function handleUpdateCatalogPrice(
   }
 
   const item = resolveRes.item;
-  const oldPrice = item.current_price;
+  const oldPrice = (!supabase && IN_MEMORY_CATALOG_PRICES.has(item.id))
+    ? IN_MEMORY_CATALOG_PRICES.get(item.id)!
+    : item.current_price;
   const itemId = item.id || (item as any).item_id;
 
   if (supabase) {
-    // 1. Audit log into price_history
-    await supabase.from('price_history').insert({
+    // Atomic stored procedure wrapping items price update, price_history insertion,
+    // and active-bill line items repricing (Audit F4 & Feature Request #4)
+    const { data: rpcData, error: rpcError } = await supabase.rpc('update_item_catalog_price', {
+      p_item_id: itemId,
+      p_new_price: newPrice,
+      p_session_id: context?.sessionId || null,
+    });
+
+    if (rpcError) {
+      if (isSchemaCacheMissingFunction(rpcError)) {
+        console.warn(`[Catalog] RPC update_item_catalog_price not found in schema cache. Falling back to direct table update.`);
+
+        // 1. Fetch current price from items for accurate audit trail
+        const { data: currentDbItem } = await supabase
+          .from('items')
+          .select('current_price, canonical_name')
+          .eq('id', itemId)
+          .maybeSingle();
+
+        const recordedOldPrice = currentDbItem?.current_price ?? oldPrice;
+
+        // 2. Update catalog price in items
+        const { error: updateError } = await supabase
+          .from('items')
+          .update({ current_price: newPrice })
+          .eq('id', itemId);
+
+        if (updateError) {
+          return {
+            status: 'error',
+            message: `Failed to update catalog: ${updateError.message}`,
+            earcon: 'warning',
+          };
+        }
+
+        // 3. Insert audit row into price_history
+        await supabase
+          .from('price_history')
+          .insert({
+            item_id: itemId,
+            old_price: recordedOldPrice,
+            new_price: newPrice,
+          });
+
+        // 4. Reprice matching non-override items in active session ONLY if bill is 'open' (never resumed or finalized)
+        if (context?.sessionId) {
+          const { data: sessData } = await supabase
+            .from('sessions')
+            .select('status')
+            .eq('id', context.sessionId)
+            .maybeSingle();
+
+          if (sessData?.status === 'open') {
+            const { data: sessionRows } = await supabase
+              .from('session_items')
+              .select('id, quantity, unit, is_price_override')
+              .eq('session_id', context.sessionId)
+              .eq('item_id', itemId)
+              .eq('is_price_override', false);
+
+            if (sessionRows && sessionRows.length > 0) {
+              const sellingMode = (currentDbItem as any)?.selling_mode || inferSellingMode(sessionRows[0].unit || 'kg');
+              for (const row of sessionRows) {
+                const newLineTotal = calculateLineTotal({
+                  sellingMode,
+                  unit: row.unit || 'kg',
+                  quantity: Number(row.quantity),
+                  unitPrice: newPrice,
+                  isPriceOverride: false,
+                });
+                await supabase
+                  .from('session_items')
+                  .update({
+                    unit_price_used: newPrice,
+                    line_total: newLineTotal,
+                  })
+                  .eq('id', row.id);
+              }
+            }
+          }
+        }
+
+        IN_MEMORY_CATALOG_PRICES.set(itemId, newPrice);
+      } else {
+        // Fail closed immediately: never perform non-atomic partial writes outside the transaction
+        return {
+          status: 'error',
+          message: `Failed to update catalog: ${rpcError.message}`,
+          earcon: 'warning',
+        };
+      }
+    } else {
+      IN_MEMORY_CATALOG_PRICES.set(itemId, newPrice);
+    }
+  } else {
+    // In-memory fallback mode for tests and offline operation
+    IN_MEMORY_CATALOG_PRICES.set(itemId, newPrice);
+    IN_MEMORY_PRICE_HISTORY.push({
       item_id: itemId,
       old_price: oldPrice,
       new_price: newPrice,
+      created_at: new Date().toISOString(),
     });
 
-    // 2. Update canonical price in items table
-    const { error: updateError } = await supabase
-      .from('items')
-      .update({ current_price: newPrice })
-      .eq('id', itemId);
-
-    if (updateError) {
-      return {
-        status: 'error',
-        message: `Failed to update catalog: ${updateError.message}`,
-        earcon: 'warning',
-      };
+    // Reprice matching non-override line items ONLY if the active session is 'open' (never resumed or finalized)
+    if (context?.sessionId) {
+      const sessionRecord = IN_MEMORY_SESSIONS.get(context.sessionId);
+      if (sessionRecord && sessionRecord.status === 'open') {
+        const currentItems = IN_MEMORY_SESSION_ITEMS.get(context.sessionId) || [];
+        let sessionSubtotal = 0;
+        for (const row of currentItems) {
+          const rowItemId = row.item_id || row.items?.id;
+          if (rowItemId === itemId && !row.is_price_override) {
+            row.unit_price_used = newPrice;
+            const sellingMode = (row.items?.selling_mode as SellingMode) || inferSellingMode(row.unit || 'kg', row.items?.category);
+            row.line_total = calculateLineTotal({
+              sellingMode,
+              unit: row.unit || 'kg',
+              quantity: row.quantity,
+              unitPrice: newPrice,
+              isPriceOverride: false,
+            });
+          }
+          sessionSubtotal += (row.line_total || 0);
+        }
+        sessionRecord.subtotal = Math.round(sessionSubtotal * 100) / 100;
+      }
     }
+  }
+
+  // Notify connected operator WebSockets of the repriced bill items
+  if (context?.sessionId && typeof (globalThis as any).__broadcastBillUpdate === 'function') {
+    (globalThis as any).__broadcastBillUpdate(context.sessionId);
   }
 
   return {
@@ -780,19 +1314,19 @@ async function handleUpdateCatalogPrice(
 }
 
 /**
- * Handler 4: close_bill
+ * Handler 4: finalize_bill / close_bill
  */
-async function handleCloseBill(context: SessionContext, supabase: any): Promise<ToolExecutionResult> {
+async function handleFinalizeBill(context: SessionContext, supabase: any): Promise<ToolExecutionResult> {
   if (!context?.sessionId) {
     return {
       status: 'no_active_session',
-      message: 'No open session to close',
+      message: 'No open session to finalize',
       earcon: 'warning',
     };
   }
 
-  // Idempotency: if session is already closed, return ok with existing subtotal
-  if (context.status === 'closed') {
+  // Idempotency: if session is already finalized/closed, return ok with existing subtotal
+  if (context.status === 'finalized' || context.status === 'closed') {
     let existingSubtotal = 0.00;
     if (supabase) {
       const { data: closedSession } = await supabase
@@ -801,15 +1335,18 @@ async function handleCloseBill(context: SessionContext, supabase: any): Promise<
         .eq('id', context.sessionId)
         .single();
       if (closedSession) existingSubtotal = closedSession.subtotal;
+    } else {
+      const s = IN_MEMORY_SESSIONS.get(context.sessionId);
+      if (s) existingSubtotal = s.subtotal;
     }
     return {
       status: 'ok',
-      message: `Bill is already closed. Total: Rs ${existingSubtotal}`,
+      message: `Bill is already finalized. Total: Rs ${existingSubtotal}`,
       earcon: 'chime',
       data: {
         session_id: context.sessionId,
         subtotal: existingSubtotal,
-        status: 'closed',
+        status: 'finalized',
       },
     };
   }
@@ -820,7 +1357,7 @@ async function handleCloseBill(context: SessionContext, supabase: any): Promise<
     const { data: updatedSession, error } = await supabase
       .from('sessions')
       .update({
-        status: 'closed',
+        status: 'finalized',
         closed_at: new Date().toISOString(),
       })
       .eq('id', context.sessionId)
@@ -830,25 +1367,38 @@ async function handleCloseBill(context: SessionContext, supabase: any): Promise<
     if (error) {
       return {
         status: 'error',
-        message: `Failed to close session: ${error.message}`,
+        message: `Failed to finalize session: ${error.message}`,
         earcon: 'warning',
       };
     }
 
     subtotal = updatedSession.subtotal;
+  } else {
+    const list = IN_MEMORY_SESSION_ITEMS.get(context.sessionId) || [];
+    subtotal = list.reduce((sum, item) => sum + (item.line_total || 0), 0);
+    subtotal = Math.round(subtotal * 100) / 100;
+    const sessionRecord = IN_MEMORY_SESSIONS.get(context.sessionId);
+    if (sessionRecord) {
+      sessionRecord.status = 'finalized';
+      sessionRecord.subtotal = subtotal;
+    }
   }
 
   return {
     status: 'ok',
-    message: `Bill closed. Total: Rs ${subtotal}`,
+    message: `Bill finalized. Total: Rs ${subtotal}`,
     earcon: 'chime',
     data: {
       session_id: context.sessionId,
       subtotal,
-      status: 'closed',
+      status: 'finalized',
     },
-    contextUpdate: { status: 'closed' },
+    contextUpdate: { status: 'finalized' },
   };
+}
+
+async function handleCloseBill(context: SessionContext, supabase: any): Promise<ToolExecutionResult> {
+  return handleFinalizeBill(context, supabase);
 }
 
 /**
@@ -863,13 +1413,32 @@ async function handleOpenSession(
   const todayIST = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
   if (!supabase) {
+    let matchedSession: InMemorySessionRecord | undefined;
+    for (const s of IN_MEMORY_SESSIONS.values()) {
+      if (s.customerNumber === tokenNum) {
+        matchedSession = s;
+        break;
+      }
+    }
+    const sessionId = matchedSession?.sessionId || `mock-session-token-${tokenNum}`;
+    const subtotal = matchedSession?.subtotal ?? 0;
+    if (matchedSession) {
+      matchedSession.status = 'resumed';
+    }
     return {
       status: 'ok',
-      message: `Opened session token #${tokenNum}`,
+      message: `Opened Token #${tokenNum} (Subtotal: Rs ${subtotal})`,
       earcon: 'chime',
+      data: {
+        session_id: sessionId,
+        customer_number: tokenNum,
+        subtotal,
+        status: 'resumed',
+      },
       contextUpdate: {
-        sessionId: `mock-session-token-${tokenNum}`,
+        sessionId,
         customerNumber: tokenNum,
+        sessionDate: todayIST,
         status: 'resumed',
       },
     };
@@ -890,8 +1459,8 @@ async function handleOpenSession(
     };
   }
 
-  // If closed, reopen/resume
-  if (session.status === 'closed') {
+  // If closed or finalized, reopen/resume
+  if (session.status === 'closed' || session.status === 'finalized') {
     await supabase.from('sessions').update({ status: 'resumed' }).eq('id', session.id);
   }
 
@@ -941,3 +1510,964 @@ async function handleStartNewBill(context: SessionContext, supabase: any): Promi
     };
   }
 }
+
+export interface RegisterCatalogItemArgs {
+  item_name: string;
+  alias_text?: string;
+  price_text: string | number;
+  unit_type: string;
+  category?: string;
+}
+
+/**
+ * Handler 7: register_catalog_item
+ * Stage 10: Validated voice command to register new catalog items by speech.
+ * Atomically registers item + alias in the catalog.
+ * Crucially: does NOT create a bill row.
+ */
+async function handleRegisterCatalogItem(
+  args: RegisterCatalogItemArgs,
+  supabase: any
+): Promise<ToolExecutionResult> {
+  const cleanItemName = (args?.item_name || '').trim();
+  if (!cleanItemName) {
+    return {
+      status: 'error',
+      message: 'Item name cannot be empty for catalog registration.',
+      earcon: 'warning',
+    };
+  }
+
+  const cleanUnitType = (args?.unit_type || '').trim().toLowerCase();
+  const validUnits = ['kg', 'g', 'litre', 'piece', 'packet'];
+  if (!validUnits.includes(cleanUnitType)) {
+    return {
+      status: 'unit_mismatch',
+      message: `Invalid unit type "${args?.unit_type}". Must be one of: kg, g, litre, piece, packet.`,
+      earcon: 'warning',
+    };
+  }
+
+  if (args?.price_text === undefined || args?.price_text === null) {
+    return {
+      status: 'error',
+      message: 'Price is required for catalog registration.',
+      earcon: 'warning',
+    };
+  }
+
+  const parsePriceRes = parsePricePhrase(args.price_text);
+  if (!parsePriceRes.valid || !parsePriceRes.price || parsePriceRes.price <= 0) {
+    return {
+      status: 'error',
+      message: `Invalid rate: "${args.price_text}". Rate must be greater than zero.`,
+      earcon: 'warning',
+    };
+  }
+  const cleanPrice = parsePriceRes.price;
+  const cleanAlias = (args.alias_text || cleanItemName).trim().toLowerCase();
+
+  if (supabase) {
+    // Call atomic RPC
+    const { data, error } = await supabase.rpc('register_catalog_item', {
+      p_canonical_name: cleanItemName,
+      p_alias_text: cleanAlias,
+      p_unit_type: cleanUnitType,
+      p_price: cleanPrice,
+      p_category: args.category || null,
+    });
+
+    if (error) {
+      if (isSchemaCacheMissingFunction(error)) {
+        console.warn(`[Catalog] RPC register_catalog_item not found in schema cache. Falling back to direct service-role table insert.`);
+
+        // 1. Check canonical duplicate (case-insensitive)
+        const { data: existingCanonical } = await supabase
+          .from('items')
+          .select('id, canonical_name')
+          .ilike('canonical_name', cleanItemName)
+          .maybeSingle();
+
+        if (existingCanonical) {
+          return {
+            status: 'error',
+            message: `Item "${existingCanonical.canonical_name}" already exists in catalog.`,
+            earcon: 'warning',
+          };
+        }
+
+        // 2. Check exact alias duplicate (case-insensitive)
+        const { data: existingAliasRow } = await supabase
+          .from('item_aliases')
+          .select('item_id, alias_text, items(canonical_name)')
+          .ilike('alias_text', cleanAlias)
+          .maybeSingle();
+
+        if (existingAliasRow) {
+          const matchedName = (existingAliasRow as any).items?.canonical_name || 'an existing item';
+          return {
+            status: 'error',
+            message: `Alias "${cleanAlias}" is already mapped to "${matchedName}".`,
+            earcon: 'warning',
+          };
+        }
+
+        // 3. Check fuzzy similarity against existing aliases (>= 0.85 threshold to prevent typos)
+        const { data: allDbAliases } = await supabase
+          .from('item_aliases')
+          .select('alias_text, items(canonical_name)');
+
+        if (allDbAliases && allDbAliases.length > 0) {
+          for (const row of allDbAliases) {
+            if (row.alias_text && trigramSimilarity(row.alias_text, cleanAlias) >= 0.85) {
+              const matchedName = (row as any).items?.canonical_name || 'an existing item';
+              return {
+                status: 'error',
+                message: `Spoken alias "${cleanAlias}" is too similar to existing alias "${row.alias_text}" for "${matchedName}".`,
+                earcon: 'warning',
+              };
+            }
+          }
+        }
+
+        // 4. Insert into items table
+        const { data: insertedItem, error: itemError } = await supabase
+          .from('items')
+          .insert({
+            canonical_name: cleanItemName,
+            unit_type: cleanUnitType,
+            current_price: cleanPrice,
+            category: args.category || 'General',
+          })
+          .select('id, canonical_name, unit_type, current_price')
+          .single();
+
+        if (itemError || !insertedItem) {
+          return {
+            status: 'error',
+            message: `Failed to register item: ${itemError?.message || 'Database insert failed'}`,
+            earcon: 'warning',
+          };
+        }
+
+        const newItemId = insertedItem.id;
+
+        // 5. Insert into item_aliases table
+        const { error: aliasError } = await supabase
+          .from('item_aliases')
+          .insert({
+            item_id: newItemId,
+            alias_text: cleanAlias,
+          });
+
+        if (aliasError) {
+          // Compensating rollback: delete newly inserted item so orphaned SKUs are not left in catalog
+          await supabase.from('items').delete().eq('id', newItemId);
+          return {
+            status: 'error',
+            message: `Failed to register alias: ${aliasError.message}`,
+            earcon: 'warning',
+          };
+        }
+
+        // 6. Insert audit row into price_history
+        await supabase
+          .from('price_history')
+          .insert({
+            item_id: newItemId,
+            old_price: cleanPrice,
+            new_price: cleanPrice,
+          });
+
+        // Synchronize in-memory dynamic items cache
+        addDynamicCatalogItem({
+          id: newItemId,
+          canonical_name: cleanItemName,
+          unit_type: cleanUnitType as CatalogUnitType,
+          current_price: cleanPrice,
+          category: args.category || 'General',
+          aliases: [cleanAlias],
+        });
+
+        return {
+          status: 'ok',
+          message: `Registered "${cleanItemName}" at Rs ${cleanPrice}/${cleanUnitType}`,
+          earcon: 'chime',
+          data: {
+            item_id: newItemId,
+            canonical_name: cleanItemName,
+            unit_type: cleanUnitType,
+            current_price: cleanPrice,
+            alias_text: cleanAlias,
+          },
+        };
+      }
+
+      return {
+        status: 'error',
+        message: `Failed to register item: ${error.message}`,
+        earcon: 'warning',
+      };
+    }
+
+    const row = Array.isArray(data) ? data[0] : data;
+    const registeredId = row?.item_id || row?.id;
+
+    // Synchronize in-memory dynamic items cache on RPC success
+    addDynamicCatalogItem({
+      id: registeredId,
+      canonical_name: cleanItemName,
+      unit_type: cleanUnitType as CatalogUnitType,
+      current_price: cleanPrice,
+      category: args.category || 'General',
+      aliases: [cleanAlias],
+    });
+
+    return {
+      status: 'ok',
+      message: `Registered "${cleanItemName}" at Rs ${cleanPrice}/${cleanUnitType}`,
+      earcon: 'chime',
+      data: {
+        item_id: registeredId,
+        canonical_name: cleanItemName,
+        unit_type: cleanUnitType,
+        current_price: cleanPrice,
+        alias_text: cleanAlias,
+      },
+    };
+  }
+
+  // In-memory fallback mode for offline/test operation
+  const allItems = getAllCatalogItems();
+
+  // Check canonical name conflict
+  const existingName = allItems.find(
+    (i) => i.canonical_name.toLowerCase() === cleanItemName.toLowerCase()
+  );
+  if (existingName) {
+    return {
+      status: 'error',
+      message: `Item "${cleanItemName}" already exists in catalog.`,
+      earcon: 'warning',
+    };
+  }
+
+  // Check alias conflict
+  const existingAlias = allItems.find((i) =>
+    i.aliases.some((a) => a.toLowerCase() === cleanAlias)
+  );
+  if (existingAlias) {
+    return {
+      status: 'error',
+      message: `Alias "${cleanAlias}" is already mapped to "${existingAlias.canonical_name}".`,
+      earcon: 'warning',
+    };
+  }
+
+  // Near match check to prevent accidental duplicates
+  for (const item of allItems) {
+    for (const a of item.aliases) {
+      if (trigramSimilarity(a, cleanAlias) >= 0.85) {
+        return {
+          status: 'error',
+          message: `Spoken alias "${cleanAlias}" is too similar to existing alias "${a}" for "${item.canonical_name}".`,
+          earcon: 'warning',
+        };
+      }
+    }
+  }
+
+  const newId = `dyn-item-${Date.now()}`;
+  const newItem: CatalogItem = {
+    id: newId,
+    canonical_name: cleanItemName,
+    unit_type: cleanUnitType as CatalogUnitType,
+    current_price: cleanPrice,
+    category: args.category || 'General',
+    aliases: [cleanAlias],
+  };
+
+  addDynamicCatalogItem(newItem);
+
+  return {
+    status: 'ok',
+    message: `Registered "${cleanItemName}" at Rs ${cleanPrice}/${cleanUnitType}`,
+    earcon: 'chime',
+    data: {
+      item_id: newId,
+      canonical_name: cleanItemName,
+      unit_type: cleanUnitType,
+      current_price: cleanPrice,
+      alias_text: cleanAlias,
+    },
+  };
+}
+
+export interface RegisterAndAddLineParams {
+  canonicalName: string;
+  aliasText?: string;
+  sellingMode: 'loose_weight' | 'fixed_unit';
+  unitType: CatalogUnitType;
+  price: number;
+  quantity: number;
+  spokenQuantityLabel?: string;
+  category?: string;
+}
+
+/**
+ * Task 5: Atomically registers a previously unknown catalog SKU and inserts a bill line
+ * on the active customer bill in a single transactional operation.
+ */
+export async function registerCatalogItemAndAddLine(
+  params: RegisterAndAddLineParams,
+  context: SessionContext,
+  supabaseClient?: any
+): Promise<ToolExecutionResult> {
+  const supabase = supabaseClient !== undefined ? supabaseClient : getServerSupabase();
+
+  if (!context?.sessionId) {
+    return {
+      status: 'no_active_session',
+      message: 'No active billing session found.',
+      earcon: 'warning',
+    };
+  }
+
+  // 1. Session verification: reject finalized/closed bills
+  let activeStatus = context.status;
+  if (supabase) {
+    try {
+      const selectBuilder = supabase.from('sessions')?.select('status');
+      if (typeof selectBuilder?.eq === 'function') {
+        const { data: dbSess } = await selectBuilder.eq('id', context.sessionId).maybeSingle();
+        if (dbSess?.status) activeStatus = dbSess.status;
+      }
+    } catch {
+      // Retain context.status
+    }
+  } else {
+    const memSess = IN_MEMORY_SESSIONS.get(context.sessionId);
+    if (memSess) activeStatus = memSess.status;
+  }
+
+  if (activeStatus === 'finalized' || activeStatus === 'closed') {
+    return {
+      status: 'error',
+      message: 'Cannot add items to a finalized bill session.',
+      earcon: 'warning',
+    };
+  }
+
+  // 2. Validate input fields
+  const cleanName = (params.canonicalName || '').trim();
+  const cleanAlias = (params.aliasText || cleanName).trim().toLowerCase();
+  const cleanSellingMode = params.sellingMode || inferSellingMode(params.unitType, params.category);
+  const cleanUnitType = params.unitType;
+  const cleanPrice = Number(params.price);
+  const cleanQuantity = Number(params.quantity);
+
+  if (!cleanName) {
+    return { status: 'error', message: 'Item name cannot be empty.', earcon: 'warning' };
+  }
+  if (isNaN(cleanPrice) || cleanPrice <= 0) {
+    return { status: 'error', message: `Invalid price: ${params.price}. Price must be greater than zero.`, earcon: 'warning' };
+  }
+  if (isNaN(cleanQuantity) || cleanQuantity <= 0) {
+    return { status: 'error', message: `Invalid quantity: ${params.quantity}. Quantity must be greater than zero.`, earcon: 'warning' };
+  }
+  if (cleanSellingMode === 'loose_weight' && cleanUnitType !== 'kg') {
+    return { status: 'error', message: `Selling mode loose_weight requires 'kg' unit type. Received: ${cleanUnitType}`, earcon: 'warning' };
+  }
+
+  // Calculate line total using centralized pricing rules (loose-weight ceiling)
+  let lineTotal: number;
+  try {
+    lineTotal = calculateLineTotal({
+      sellingMode: cleanSellingMode,
+      unit: cleanUnitType,
+      quantity: cleanQuantity,
+      unitPrice: cleanPrice,
+      isPriceOverride: false,
+    });
+  } catch (err: any) {
+    return { status: 'error', message: err.message, earcon: 'warning' };
+  }
+
+  // 3. Database execution if Supabase client present
+  if (supabase) {
+    const { data, error } = await supabase.rpc('register_catalog_item_and_add_line', {
+      p_canonical_name: cleanName,
+      p_alias_text: cleanAlias,
+      p_selling_mode: cleanSellingMode,
+      p_unit_type: cleanUnitType,
+      p_price: cleanPrice,
+      p_session_id: context.sessionId,
+      p_quantity: cleanQuantity,
+      p_spoken_quantity_label: params.spokenQuantityLabel || `${cleanQuantity} ${cleanUnitType}`,
+      p_category: params.category || 'General',
+    });
+
+    if (error) {
+      if (error.code === 'PGRST202') {
+        // Fallback to table inserts
+        console.warn('[Catalog] RPC register_catalog_item_and_add_line not found. Falling back to table inserts.');
+
+        // Check for existing item
+        let itemId: string;
+        const { data: existing } = await supabase
+          .from('items')
+          .select('id')
+          .ilike('canonical_name', cleanName)
+          .maybeSingle();
+
+        if (existing) {
+          itemId = existing.id;
+        } else {
+          const { data: newItem, error: itemErr } = await supabase
+            .from('items')
+            .insert({
+              canonical_name: cleanName,
+              unit_type: cleanUnitType,
+              current_price: cleanPrice,
+              selling_mode: cleanSellingMode,
+              category: params.category || 'General',
+              is_active: true,
+            })
+            .select('id')
+            .single();
+
+          if (itemErr || !newItem) {
+            return { status: 'error', message: `Failed to insert item: ${itemErr?.message}`, earcon: 'warning' };
+          }
+          itemId = newItem.id;
+
+          await supabase.from('item_aliases').insert({
+            item_id: itemId,
+            alias_text: cleanAlias,
+          });
+        }
+
+        const { data: insertedLine, error: lineErr } = await supabase
+          .from('session_items')
+          .insert({
+            session_id: context.sessionId,
+            item_id: itemId,
+            quantity: cleanQuantity,
+            unit: cleanUnitType,
+            spoken_quantity_label: params.spokenQuantityLabel || `${cleanQuantity} ${cleanUnitType}`,
+            unit_price_used: cleanPrice,
+            is_price_override: false,
+            line_total: lineTotal,
+          })
+          .select('id')
+          .single();
+
+        if (lineErr) {
+          return { status: 'error', message: `Failed to insert line item: ${lineErr.message}`, earcon: 'warning' };
+        }
+
+        if (typeof (globalThis as any).__broadcastBillUpdate === 'function') {
+          (globalThis as any).__broadcastBillUpdate(context.sessionId);
+        }
+
+        return {
+          status: 'ok',
+          message: `Added ${params.spokenQuantityLabel || `${cleanQuantity} ${cleanUnitType}`} ${cleanName} (Rs ${lineTotal})`,
+          earcon: 'chime',
+          data: {
+            item_id: itemId,
+            canonical_name: cleanName,
+            line_item_id: insertedLine?.id,
+            line_total: lineTotal,
+            unit_price: cleanPrice,
+            quantity: cleanQuantity,
+          },
+        };
+      }
+
+      return {
+        status: 'error',
+        message: `Failed to register and bill item: ${error.message}`,
+        earcon: 'warning',
+      };
+    }
+
+    const row = Array.isArray(data) ? data[0] : data;
+    if (typeof (globalThis as any).__broadcastBillUpdate === 'function') {
+      (globalThis as any).__broadcastBillUpdate(context.sessionId);
+    }
+
+    return {
+      status: 'ok',
+      message: `Added ${params.spokenQuantityLabel || `${cleanQuantity} ${cleanUnitType}`} ${cleanName} (Rs ${row?.line_total || lineTotal})`,
+      earcon: 'chime',
+      data: row || {
+        canonical_name: cleanName,
+        line_total: lineTotal,
+        unit_price: cleanPrice,
+        quantity: cleanQuantity,
+      },
+    };
+  }
+
+  // In-memory fallback
+  const existingDynamic = getAllCatalogItems().find(
+    (i) => i.canonical_name.toLowerCase() === cleanName.toLowerCase()
+  );
+  let itemId = existingDynamic?.id;
+
+  if (!itemId) {
+    itemId = `dyn-item-${Date.now()}`;
+    addDynamicCatalogItem({
+      id: itemId,
+      canonical_name: cleanName,
+      unit_type: cleanUnitType,
+      selling_mode: cleanSellingMode,
+      current_price: cleanPrice,
+      category: params.category || 'General',
+      aliases: [cleanAlias],
+      is_active: true,
+    });
+  }
+
+  const lineItemId = `mem-line-${Date.now()}`;
+  const lineItemRecord = {
+    id: lineItemId,
+    session_id: context.sessionId,
+    item_id: itemId,
+    canonical_name: cleanName,
+    items: {
+      id: itemId,
+      canonical_name: cleanName,
+      unit_type: cleanUnitType,
+      selling_mode: cleanSellingMode,
+      current_price: cleanPrice,
+      category: params.category || 'General',
+    },
+    quantity: cleanQuantity,
+    unit: cleanUnitType,
+    spoken_quantity_label: params.spokenQuantityLabel || `${cleanQuantity} ${cleanUnitType}`,
+    unit_price_used: cleanPrice,
+    is_price_override: false,
+    line_total: lineTotal,
+    created_at: new Date().toISOString(),
+  };
+
+  const list = IN_MEMORY_SESSION_ITEMS.get(context.sessionId) || [];
+  list.push(lineItemRecord);
+  IN_MEMORY_SESSION_ITEMS.set(context.sessionId, list);
+
+  const sessionRecord = IN_MEMORY_SESSIONS.get(context.sessionId);
+  if (sessionRecord) {
+    sessionRecord.subtotal = Math.round((sessionRecord.subtotal + lineTotal) * 100) / 100;
+  }
+
+  if (typeof (globalThis as any).__broadcastBillUpdate === 'function') {
+    (globalThis as any).__broadcastBillUpdate(context.sessionId);
+  }
+
+  return {
+    status: 'ok',
+    message: `Added ${params.spokenQuantityLabel || `${cleanQuantity} ${cleanUnitType}`} ${cleanName} (Rs ${lineTotal})`,
+    earcon: 'chime',
+    data: {
+      item_id: itemId,
+      canonical_name: cleanName,
+      line_item_id: lineItemId,
+      line_total: lineTotal,
+      unit_price: cleanPrice,
+      quantity: cleanQuantity,
+    },
+  };
+}
+
+/**
+ * Confirms an operator-selected candidate for a previously held ambiguous voice line.
+ * Implements Task 4: Server-validated explicit confirmation with atomic claim,
+ * authoritative price recheck, session integrity validation, and single bill line insertion.
+ * Never creates or mutates catalog items or aliases.
+ */
+export async function confirmPendingCandidateItem(
+  pendingId: string,
+  selectedCandidateId: string,
+  context: SessionContext,
+  supabaseClient?: any
+): Promise<ToolExecutionResult> {
+  const supabase = supabaseClient !== undefined ? supabaseClient : getServerSupabase();
+
+  if (!context?.sessionId) {
+    return {
+      status: 'no_active_session',
+      message: 'No active billing session found.',
+      earcon: 'warning',
+    };
+  }
+
+  // 1. Atomically claim/consume the pending confirmation (prevents replay/double writes)
+  const pending = claimPendingConfirmation(pendingId, context.sessionId);
+  if (!pending) {
+    return {
+      status: 'error',
+      message: 'Invalid, expired, or already confirmed pending item.',
+      earcon: 'warning',
+    };
+  }
+
+  // 2. Validate selected candidate belongs to the server-issued candidate list
+  const isCandidateValid = pending.candidates.some((c) => c.id === selectedCandidateId);
+  if (!isCandidateValid) {
+    return {
+      status: 'error',
+      message: 'Selected candidate does not belong to this pending ambiguity prompt.',
+      earcon: 'warning',
+    };
+  }
+
+  // 3. Verify session is not finalized or closed
+  let activeStatus = context.status;
+  if (supabase) {
+    try {
+      const selectBuilder = supabase.from('sessions')?.select('status');
+      if (typeof selectBuilder?.eq === 'function') {
+        const { data: dbSess } = await selectBuilder.eq('id', context.sessionId).maybeSingle();
+        if (dbSess?.status) activeStatus = dbSess.status;
+      }
+    } catch {
+      // Retain context.status
+    }
+  } else {
+    const memSess = IN_MEMORY_SESSIONS.get(context.sessionId);
+    if (memSess) activeStatus = memSess.status;
+  }
+
+  if (activeStatus === 'finalized' || activeStatus === 'closed') {
+    return {
+      status: 'error',
+      message: 'Cannot add items to a finalized bill session.',
+      earcon: 'warning',
+    };
+  }
+
+  // 4. Fetch authoritative, current catalog item to prevent stale pricing
+  let targetItem: { id: string; canonical_name: string; unit_type: string; current_price: number } | null = null;
+
+  if (supabase) {
+    const { data: dbItem, error: dbError } = await supabase
+      .from('items')
+      .select('id, canonical_name, unit_type, current_price')
+      .eq('id', selectedCandidateId)
+      .maybeSingle();
+
+    if (!dbError && dbItem) {
+      targetItem = dbItem;
+    }
+  }
+
+  if (!targetItem) {
+    const allItems = getAllCatalogItems();
+    const fallbackItem = allItems.find((i) => i.id === selectedCandidateId);
+    if (fallbackItem) {
+      targetItem = {
+        id: fallbackItem.id,
+        canonical_name: fallbackItem.canonical_name,
+        unit_type: fallbackItem.unit_type,
+        current_price: (!supabase && IN_MEMORY_CATALOG_PRICES.has(fallbackItem.id))
+          ? IN_MEMORY_CATALOG_PRICES.get(fallbackItem.id)!
+          : fallbackItem.current_price,
+      };
+    }
+  }
+
+  if (!targetItem) {
+    return {
+      status: 'error',
+      message: `Selected catalog item "${selectedCandidateId}" was not found in catalog.`,
+      earcon: 'warning',
+    };
+  }
+
+  // 5. Price calculation using server authoritative price and original validated quantity
+  const isOverride = Boolean(pending.price_override);
+  const unitPriceUsed = pending.price_override !== undefined ? pending.price_override : targetItem.current_price;
+  const sellingMode = (targetItem as any).selling_mode || inferSellingMode(targetItem.unit_type);
+  const lineTotal = calculateLineTotal({
+    sellingMode,
+    unit: targetItem.unit_type,
+    quantity: pending.parsedQuantity,
+    unitPrice: unitPriceUsed,
+    isPriceOverride: isOverride,
+  });
+
+  // 6. Insert row into session_items
+  if (supabase) {
+    const { data: lineItem, error: insertError } = await supabase
+      .from('session_items')
+      .insert({
+        session_id: context.sessionId,
+        item_id: targetItem.id,
+        quantity: pending.parsedQuantity,
+        unit: targetItem.unit_type,
+        spoken_quantity_label: pending.quantity_text,
+        unit_price_used: unitPriceUsed,
+        is_price_override: isOverride,
+        line_total: lineTotal,
+      })
+      .select()
+      .single();
+
+    if (insertError || !lineItem) {
+      return {
+        status: 'error',
+        message: `Database write failed: ${insertError?.message || 'Unknown error'}`,
+        earcon: 'warning',
+      };
+    }
+
+    if (typeof (globalThis as any).__broadcastBillUpdate === 'function') {
+      (globalThis as any).__broadcastBillUpdate(context.sessionId);
+    }
+
+    return {
+      status: 'ok',
+      message: `Added ${pending.quantity_text} ${targetItem.canonical_name} at Rs ${unitPriceUsed}`,
+      earcon: 'chime',
+      data: {
+        line_item_id: lineItem.id,
+        canonical_name: targetItem.canonical_name,
+        quantity: pending.parsedQuantity,
+        unit: targetItem.unit_type,
+        spoken_label: pending.quantity_text,
+        unit_price: unitPriceUsed,
+        is_price_override: isOverride,
+        line_total: lineTotal,
+      },
+    };
+  }
+
+  // Offline / Mock in-memory insertion
+  const mockId = `mock-row-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const fallbackItem = {
+    id: mockId,
+    session_id: context.sessionId,
+    item_id: targetItem.id,
+    quantity: pending.parsedQuantity,
+    unit: targetItem.unit_type,
+    spoken_quantity_label: pending.quantity_text,
+    unit_price_used: unitPriceUsed,
+    is_price_override: isOverride,
+    line_total: lineTotal,
+    created_at: new Date().toISOString(),
+    items: {
+      id: targetItem.id,
+      canonical_name: targetItem.canonical_name,
+      unit_type: targetItem.unit_type,
+      current_price: targetItem.current_price,
+    },
+  };
+
+  const currentItems = IN_MEMORY_SESSION_ITEMS.get(context.sessionId) || [];
+  currentItems.push(fallbackItem);
+  IN_MEMORY_SESSION_ITEMS.set(context.sessionId, currentItems);
+
+  // Update session subtotal
+  const sessionRecord = IN_MEMORY_SESSIONS.get(context.sessionId);
+  if (sessionRecord) {
+    sessionRecord.subtotal = Math.round((sessionRecord.subtotal + lineTotal) * 100) / 100;
+  }
+
+  if (typeof (globalThis as any).__broadcastBillUpdate === 'function') {
+    (globalThis as any).__broadcastBillUpdate(context.sessionId);
+  }
+
+  return {
+    status: 'ok',
+    message: `Added ${pending.quantity_text} ${targetItem.canonical_name} at Rs ${unitPriceUsed}`,
+    earcon: 'chime',
+    data: {
+      line_item_id: mockId,
+      canonical_name: targetItem.canonical_name,
+      quantity: pending.parsedQuantity,
+      unit: targetItem.unit_type,
+      spoken_label: pending.quantity_text,
+      unit_price: unitPriceUsed,
+      is_price_override: isOverride,
+      line_total: lineTotal,
+    },
+  };
+}
+
+export interface MergeCatalogItemsParams {
+  sourceId: string;
+  targetId: string;
+  activeSessionId?: string;
+  supabaseClient?: any;
+}
+
+export interface MergeCatalogItemsResult {
+  status: 'ok' | 'error';
+  message: string;
+  earcon?: 'chime' | 'warning';
+  data?: {
+    survivor_id: string;
+    survivor_name: string;
+    archived_id: string;
+    archived_name: string;
+    reassigned_aliases_count: number;
+    updated_session_rows_count: number;
+  };
+}
+
+export async function mergeCatalogItems(
+  params: MergeCatalogItemsParams
+): Promise<MergeCatalogItemsResult> {
+  // 1. Reject self-merge
+  if (params.sourceId === params.targetId) {
+    return {
+      status: 'error',
+      message: `Cannot merge an item into itself (${params.sourceId})`,
+      earcon: 'warning',
+    };
+  }
+
+  const supabase = params.supabaseClient !== undefined ? params.supabaseClient : getServerSupabase();
+
+  if (supabase) {
+    try {
+      const { data, error } = await supabase.rpc('merge_catalog_items', {
+        p_source_id: params.sourceId,
+        p_target_id: params.targetId,
+        p_active_session_id: params.activeSessionId || null,
+      });
+
+      if (error) {
+        return {
+          status: 'error',
+          message: error.message || 'Database merge RPC failed',
+          earcon: 'warning',
+        };
+      }
+
+      const res = Array.isArray(data) ? data[0] : data;
+      if (res) {
+        return {
+          status: 'ok',
+          message: `Merged ${res.archived_name} into ${res.survivor_name}`,
+          earcon: 'chime',
+          data: {
+            survivor_id: res.survivor_id,
+            survivor_name: res.survivor_name,
+            archived_id: res.archived_id,
+            archived_name: res.archived_name,
+            reassigned_aliases_count: res.reassigned_aliases_count,
+            updated_session_rows_count: res.updated_session_rows_count,
+          },
+        };
+      }
+    } catch (err: any) {
+      console.warn('[mergeCatalogItems] Supabase RPC failed or unmocked, falling back to in-memory:', err.message);
+    }
+  }
+
+  // Fallback: In-memory store
+  const allItems = getAllCatalogItems();
+  const source = allItems.find((i) => i.id === params.sourceId);
+  if (!source) {
+    return {
+      status: 'error',
+      message: `Source item not found with id: ${params.sourceId}`,
+      earcon: 'warning',
+    };
+  }
+
+  const target = allItems.find((i) => i.id === params.targetId);
+  if (!target || target.is_active === false) {
+    return {
+      status: 'error',
+      message: `Target survivor item not found or is already archived: ${params.targetId}`,
+      earcon: 'warning',
+    };
+  }
+
+  const sourceMode = source.selling_mode || inferSellingMode(source.unit_type, source.category);
+  const targetMode = target.selling_mode || inferSellingMode(target.unit_type, target.category);
+  if (sourceMode !== targetMode) {
+    return {
+      status: 'error',
+      message: `Incompatible selling modes cannot be merged: source "${source.canonical_name}" (${sourceMode}) vs survivor "${target.canonical_name}" (${targetMode})`,
+      earcon: 'warning',
+    };
+  }
+
+  // Active session status check
+  if (params.activeSessionId) {
+    const sessionRecord = IN_MEMORY_SESSIONS.get(params.activeSessionId);
+    if (sessionRecord && (sessionRecord.status === 'finalized' || sessionRecord.status === 'closed')) {
+      return {
+        status: 'error',
+        message: `Cannot modify items in a finalized bill (session_id: ${params.activeSessionId}, status: ${sessionRecord.status})`,
+        earcon: 'warning',
+      };
+    }
+  }
+
+  // Archive source item
+  source.is_active = false;
+  source.archived_at = new Date().toISOString();
+  source.replaced_by_item_id = target.id;
+
+  // Reassign aliases
+  if (!target.aliases) target.aliases = [];
+  const existingAliases = new Set(target.aliases.map((a) => a.toLowerCase().trim()));
+  let reassignedCount = 0;
+
+  for (const alias of source.aliases || []) {
+    const clean = alias.toLowerCase().trim();
+    if (!existingAliases.has(clean)) {
+      target.aliases.push(alias);
+      existingAliases.add(clean);
+      reassignedCount++;
+    }
+  }
+
+  const cleanSourceName = source.canonical_name.toLowerCase().trim();
+  if (!existingAliases.has(cleanSourceName)) {
+    target.aliases.push(source.canonical_name);
+    existingAliases.add(cleanSourceName);
+  }
+
+  // Update rows in active open session if applicable
+  let updatedRowsCount = 0;
+  if (params.activeSessionId) {
+    const sessionRecord = IN_MEMORY_SESSIONS.get(params.activeSessionId);
+    if (sessionRecord && sessionRecord.status === 'open') {
+      const items = IN_MEMORY_SESSION_ITEMS.get(params.activeSessionId) || [];
+      for (const item of items) {
+        if (item.item_id === source.id) {
+          item.item_id = target.id;
+          if (item.items) {
+            item.items.id = target.id;
+            item.items.canonical_name = target.canonical_name;
+            item.items.current_price = target.current_price;
+            item.items.unit_type = target.unit_type;
+          }
+          updatedRowsCount++;
+        }
+      }
+    }
+  }
+
+  return {
+    status: 'ok',
+    message: `Merged ${source.canonical_name} into ${target.canonical_name}`,
+    earcon: 'chime',
+    data: {
+      survivor_id: target.id,
+      survivor_name: target.canonical_name,
+      archived_id: source.id,
+      archived_name: source.canonical_name,
+      reassigned_aliases_count: reassignedCount,
+      updated_session_rows_count: updatedRowsCount,
+    },
+  };
+}
+

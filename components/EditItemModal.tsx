@@ -27,10 +27,12 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
     item.is_price_override ? item.unit_price_used.toString() : ''
   );
   const [saving, setSaving] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    setErrorMessage(null);
     try {
       const parsedPrice = priceOverride.trim() ? parseFloat(priceOverride) : undefined;
       await onSave(
@@ -40,6 +42,8 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
         selectedVariantId !== item.item_id ? selectedVariantId : undefined
       );
       onClose();
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Failed to save changes');
     } finally {
       setSaving(false);
     }
@@ -47,9 +51,12 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
 
   const handleDelete = async () => {
     setSaving(true);
+    setErrorMessage(null);
     try {
       await onDelete(item.id);
       onClose();
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Failed to delete line item');
     } finally {
       setSaving(false);
     }
@@ -197,6 +204,20 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
               Leaves catalog untouched. Affects this transaction only.
             </p>
           </div>
+
+          {/* Error Message Banner */}
+          {errorMessage && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center justify-between">
+              <span>{errorMessage}</span>
+              <button
+                type="button"
+                onClick={() => setErrorMessage(null)}
+                className="text-rose-500 hover:text-rose-700 font-bold ml-2"
+              >
+                ✕
+              </button>
+            </div>
+          )}
 
           {/* Action Buttons */}
           <div className="flex items-center justify-between pt-3 border-t border-slate-100">

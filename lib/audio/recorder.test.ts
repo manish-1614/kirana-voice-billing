@@ -48,14 +48,29 @@ class MockAnalyserNode {
 
 class MockMediaStreamTrack {
   stopCalled = false;
+  label: string;
+  deviceId: string;
+  constructor(label = 'Default Microphone', deviceId = 'default') {
+    this.label = label;
+    this.deviceId = deviceId;
+  }
   stop() {
     this.stopCalled = true;
+  }
+  getSettings() {
+    return { deviceId: this.deviceId };
   }
 }
 
 class MockMediaStream {
-  tracks = [new MockMediaStreamTrack()];
+  tracks: MockMediaStreamTrack[];
+  constructor(label = 'Default Microphone', deviceId = 'default') {
+    this.tracks = [new MockMediaStreamTrack(label, deviceId)];
+  }
   getTracks() {
+    return this.tracks;
+  }
+  getAudioTracks() {
     return this.tracks;
   }
 }
@@ -96,9 +111,18 @@ function setupMockBrowser() {
   Object.defineProperty(globalThis, 'navigator', {
     value: {
       mediaDevices: {
-        getUserMedia: async () => {
+        getUserMedia: async (constraints?: any) => {
           getUserMediaCallCount++;
-          return new MockMediaStream();
+          const requestedId = constraints?.audio?.deviceId?.exact || 'default';
+          const label = requestedId === 'usb-counter-mic' ? 'USB Counter Mic' : 'Default Microphone';
+          return new MockMediaStream(label, requestedId);
+        },
+        enumerateDevices: async () => {
+          return [
+            { kind: 'audioinput', deviceId: 'default', label: 'Default Microphone' },
+            { kind: 'audioinput', deviceId: 'usb-counter-mic', label: 'USB Counter Mic' },
+            { kind: 'videoinput', deviceId: 'webcam-1', label: 'Facecam' },
+          ];
         },
         addEventListener: () => {},
         removeEventListener: () => {},
@@ -174,14 +198,46 @@ export async function runRecorderTests() {
   assert(prerollMs === 200, `Expected 200ms of pre-roll flushed, got ${prerollMs}ms`);
   console.log('✅ Test 4 Passed: Pre-roll buffer captured and prepended initial audio.');
 
-  // Test 5: Destroy tears down pipeline
-  console.log('Testing Test 5: Destroy pipeline cleanup...');
+  // Test 5: Immediate cancel stops immediately without release tail
+  console.log('Testing Test 5: Immediate cancel...');
+  await recorder.start(() => {});
+  assert(recorder.active === true, 'Recorder should be active before cancel');
+  const cancelStart = Date.now();
+  recorder.cancel();
+  const cancelDuration = Date.now() - cancelStart;
+  assert(recorder.active === false, 'Recorder should be inactive immediately after cancel');
+  assert(cancelDuration < 50, `Cancel must not await release tail (took ${cancelDuration}ms)`);
+  assert(recorder.warm === true, 'Audio pipeline must remain warm after cancel');
+  // Verify next turn can start normally
+  await recorder.start(() => {});
+  assert(recorder.active === true, 'Next turn starts cleanly after cancel');
   await recorder.stop();
+  console.log('✅ Test 5 Passed: Immediate cancel tears down turn cleanly without release tail delay.');
+
+  // Test 6: Destroy tears down pipeline
+  console.log('Testing Test 6: Destroy pipeline cleanup...');
   recorder.destroy();
   assert(recorder.warm === false, 'Recorder should not be warm after destroy');
-  console.log('✅ Test 5 Passed: Clean pipeline teardown.');
+  console.log('✅ Test 6 Passed: Clean pipeline teardown.');
 
-  console.log('\n🎉 ALL 5 RECORDER TESTS PASSED SUCCESSFULLY!');
+  // Test 7: Microphone device enumeration & switching
+  console.log('Testing Test 7: Device enumeration & switching...');
+  const devices = await PcmAudioRecorder.getAudioInputDevices();
+  assert(devices.length === 2, `Expected 2 audioinput devices, got ${devices.length}`);
+  assert(devices[1].deviceId === 'usb-counter-mic', 'Second device should be usb-counter-mic');
+
+  const rec2 = new PcmAudioRecorder();
+  await rec2.init('default');
+  assert(rec2.getActiveDeviceId() === 'default', 'Active device should be default');
+  assert(rec2.getActiveDeviceLabel() === 'Default Microphone', 'Active label should be Default Microphone');
+
+  await rec2.switchDevice('usb-counter-mic');
+  assert(rec2.getActiveDeviceId() === 'usb-counter-mic', 'Active device should be usb-counter-mic after switch');
+  assert(rec2.getActiveDeviceLabel() === 'USB Counter Mic', 'Active label should update to USB Counter Mic');
+  rec2.destroy();
+  console.log('✅ Test 7 Passed: Microphone device enumeration and seamless switching verified.');
+
+  console.log('\n🎉 ALL 7 RECORDER TESTS PASSED SUCCESSFULLY!');
 }
 
 // Direct execution support

@@ -4,7 +4,12 @@
 
 import { EventEmitter } from 'events';
 import { GeminiLiveBridge } from './gemini-live-bridge';
-import { SessionContext } from './tool-dispatcher';
+import {
+  SessionContext,
+  resetInMemoryStore,
+  IN_MEMORY_SESSION_ITEMS,
+  IN_MEMORY_CATALOG_PRICES,
+} from './tool-dispatcher';
 
 function assert(condition: boolean, msg: string) {
   if (!condition) {
@@ -33,6 +38,7 @@ class MockWs extends EventEmitter {
 
 export async function runBridgeTests() {
   console.log('\n--- Running GeminiLiveBridge Test Suite ---');
+  resetInMemoryStore();
 
   const mockClientWs = new MockWs();
   const mockGeminiWs = new MockWs();
@@ -43,12 +49,13 @@ export async function runBridgeTests() {
     status: 'open',
   };
 
-  // Instantiate bridge with injected mockGeminiWs
+  // Instantiate bridge with injected mockGeminiWs and null supabaseClient for isolated in-memory testing
   const bridge = new GeminiLiveBridge({
     apiKey: 'mock-key',
     clientWs: mockClientWs as any,
     sessionContext,
     geminiWs: mockGeminiWs as any,
+    supabaseClient: null,
   });
 
   // Test 1: Handshake setup disables automaticActivityDetection
@@ -212,6 +219,7 @@ export async function runBridgeTests() {
   const burstResults = burstClientMsgs.filter((m) => m.type === 'tool_result');
   assert(burstResults.length === 4, `Expected 4 tool_result events, got ${burstResults.length}`);
 
+  // Clear rows commit first (Atta, Chini, Maida)
   // Item 1: Atta -> ok, 2 kg
   assert(burstResults[0].status === 'ok' && burstResults[0].data?.canonical_name === 'Aashirvaad Atta', 'Atta should be added');
   assert(burstResults[0].data?.quantity === 2, 'Atta should be 2 kg');
@@ -220,14 +228,20 @@ export async function runBridgeTests() {
   assert(burstResults[1].status === 'ok' && burstResults[1].data?.canonical_name === 'Sugar (Chini)', 'Chini should be added');
   assert(burstResults[1].data?.quantity === 3, 'Chini should be 3 kg');
 
-  // Item 3: Namak half kg -> ambiguous with candidate variants (Loose vs Tata salt)
-  assert(burstResults[2].status === 'ambiguous', 'Namak half kg on packet default should prompt ambiguous variants');
-  assert(burstResults[2].data?.candidates?.length >= 2, 'Namak candidates should include variant alternatives');
+  // Item 3: Maida adha kilo -> ok, 0.5 kg (Rs 20) (commits BEFORE ambiguous prompt!)
+  assert(burstResults[2].status === 'ok' && burstResults[2].data?.canonical_name === 'Maida', 'Maida should be committed before ambiguous prompt');
+  assert(burstResults[2].data?.quantity === 0.5, 'Maida adha kilo must parse to 0.5 kg');
+  assert(burstResults[2].data?.line_total === 20, 'Maida 0.5kg @ Rs 40 must total Rs 20');
 
-  // Item 4: Maida adha kilo -> ok, 0.5 kg (Rs 20)
-  assert(burstResults[3].status === 'ok' && burstResults[3].data?.canonical_name === 'Maida', 'Maida should be added');
-  assert(burstResults[3].data?.quantity === 0.5, 'Maida adha kilo must parse to 0.5 kg');
-  assert(burstResults[3].data?.line_total === 20, 'Maida 0.5kg @ Rs 40 must total Rs 20');
+  // Item 4: Namak half kg -> ambiguous with candidate variants (Loose vs Tata salt), published after clear additions
+  assert(burstResults[3].status === 'ambiguous', 'Namak half kg on packet default should prompt ambiguous variants');
+  assert(burstResults[3].data?.candidates?.length >= 2, 'Namak candidates should include variant alternatives');
+  assert(burstResults[3].data?.pendingId !== undefined, 'Namak should have a server-assigned pendingId');
+
+  // Verify item_confirmation_required was emitted
+  const confRequiredMsg = burstClientMsgs.find((m) => m.type === 'item_confirmation_required');
+  assert(Boolean(confRequiredMsg), 'Expected item_confirmation_required event for ambiguous namak');
+  assert(confRequiredMsg.pendingId === burstResults[3].data?.pendingId, 'item_confirmation_required pendingId must match');
 
   // Grouped toolResponse check
   const burstGeminiMsgs = mockGeminiWs.sentMessages.slice(geminiMsgCountBeforeReportedBurst).map((m) => JSON.parse(m));
@@ -235,10 +249,364 @@ export async function runBridgeTests() {
   assert(burstToolResp.length === 1, 'Expected 1 grouped toolResponse message for all 4 items');
   assert(burstToolResp[0].toolResponse.functionResponses.length === 4, 'Expected 4 functionResponses in grouped message');
 
-  console.log('✅ Test 8 Passed: Four reported phrases handled with correct resolution, variant ambiguity, and adha normalization.');
+  console.log('✅ Test 8 Passed: Four reported phrases handled with clear lines committed first, variant ambiguity held, and adha normalization.');
 
+  // Test 9: cancelSpeech turn abort and client idle notification
+  console.log('Testing Test 9: cancelSpeech turn teardown...');
+  bridge.startSpeech();
+  bridge.sendAudioChunk(Buffer.alloc(1600, 1));
+  const geminiMsgCountBeforeCancel = mockGeminiWs.sentMessages.length;
+  bridge.cancelSpeech();
+
+  const cancelGeminiMsgs = mockGeminiWs.sentMessages.slice(geminiMsgCountBeforeCancel).map((m) => JSON.parse(m));
+  const hasActivityEndOnCancel = cancelGeminiMsgs.some((m) => m.realtimeInput?.activityEnd !== undefined);
+  assert(hasActivityEndOnCancel, 'cancelSpeech must send activityEnd if utterance was active');
+  assert((bridge as any).hasUtteranceActive === false, 'hasUtteranceActive must be reset to false');
+
+  const lastClientMsg = JSON.parse(mockClientWs.sentMessages[mockClientWs.sentMessages.length - 1]);
+  assert(lastClientMsg.type === 'status_change' && lastClientMsg.status === 'idle', 'Client should be notified with idle status');
   bridge.destroy();
-  console.log('\n🎉 ALL 8 GEMINI LIVE BRIDGE TESTS PASSED SUCCESSFULLY!');
+  console.log('✅ Test 9 Passed: cancelSpeech cleanly aborts turn and restores idle status.');
+
+  // Test 10: Unexpected WebSocket closure handling and graceful state reset
+  console.log('Testing Test 10: Unexpected WebSocket closure handling...');
+  const closingGeminiWs = new MockWs();
+  const closingClientWs = new MockWs();
+  const bridgeForClose = new GeminiLiveBridge({
+    apiKey: 'mock-key',
+    clientWs: closingClientWs as any,
+    sessionContext,
+    geminiWs: closingGeminiWs as any,
+    supabaseClient: null,
+  });
+
+  closingGeminiWs.simulateIncoming({ setupComplete: {} });
+  assert((bridgeForClose as any).isGeminiReady === true, 'Bridge should be ready before close');
+
+  // Trigger unexpected close
+  closingGeminiWs.close();
+  assert((bridgeForClose as any).isGeminiReady === false, 'isGeminiReady must be reset to false on socket close');
+  bridgeForClose.destroy();
+  function createTestBridge(sessionId = 'test-session-123') {
+    const clientWs = new MockWs();
+    const geminiWs = new MockWs();
+    const sessionCtx: SessionContext = {
+      sessionId,
+      customerNumber: 1,
+      sessionDate: '2026-09-19',
+      status: 'open',
+    };
+    const testBridge = new GeminiLiveBridge({
+      apiKey: 'mock-key',
+      clientWs: clientWs as any,
+      sessionContext: sessionCtx,
+      geminiWs: geminiWs as any,
+      supabaseClient: null,
+    });
+    geminiWs.simulateIncoming({ setupComplete: {} });
+    return { bridge: testBridge, clientWs, geminiWs, sessionContext: sessionCtx };
+  }
+
+  // Test 11: registersBeforeAddingSameBurstNewItem
+  console.log('Testing Test 11: registersBeforeAddingSameBurstNewItem...');
+  resetInMemoryStore();
+  const t11 = createTestBridge('session-t11');
+  // In Gemini's burst: add_line_item comes FIRST, register_catalog_item comes SECOND
+  t11.geminiWs.simulateIncoming({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'call_add_11',
+          name: 'add_line_item',
+          args: { item_name: 'masoor dal special', quantity_text: '2 kilo' },
+        },
+        {
+          id: 'call_reg_11',
+          name: 'register_catalog_item',
+          args: {
+            item_name: 'Masoor Dal Special',
+            price_text: '90',
+            unit_type: 'kg',
+            alias_text: 'masoor dal special',
+          },
+        },
+      ],
+    },
+  });
+  await (t11.bridge as any).toolExecutionQueue;
+
+  const t11ClientMsgs = t11.clientWs.sentMessages.map((m) => JSON.parse(m));
+  const t11Results = t11ClientMsgs.filter((m) => m.type === 'tool_result');
+  assert(t11Results.length === 2, `Expected 2 tool_results, got ${t11Results.length}`);
+
+  // Registration executed first
+  assert(t11Results[0].tool === 'register_catalog_item', 'Registration must execute before line addition');
+  assert(t11Results[0].status === 'ok', 'Registration should succeed');
+
+  // Addition executed second and resolved against newly registered catalog item
+  assert(t11Results[1].tool === 'add_line_item', 'Line addition must execute after registration');
+  assert(t11Results[1].status === 'ok', 'Line addition should succeed with newly registered SKU');
+  assert(t11Results[1].data?.canonical_name === 'Masoor Dal Special', 'Added item name should match registered SKU');
+  assert(t11Results[1].data?.unit_price === 90, 'Unit price should be 90 from catalog registration');
+  assert(t11Results[1].data?.line_total === 180, 'Line total should be 2 * 90 = 180');
+
+  // Verify Gemini grouped response preserves original call order and IDs
+  const t11GeminiMsgs = t11.geminiWs.sentMessages.map((m) => JSON.parse(m)).filter((m) => m.toolResponse !== undefined);
+  assert(t11GeminiMsgs.length === 1, 'Expected 1 grouped toolResponse');
+  const t11Responses = t11GeminiMsgs[0].toolResponse.functionResponses;
+  assert(t11Responses[0].id === 'call_add_11', 'First Gemini response ID must match call_add_11');
+  assert(t11Responses[1].id === 'call_reg_11', 'Second Gemini response ID must match call_reg_11');
+  t11.bridge.destroy();
+  console.log('✅ Test 11 Passed: registersBeforeAddingSameBurstNewItem: Catalog registration ran before same-burst addition.');
+
+  // Test 12: updatesRateBeforeSameBurstCatalogPricedAdd
+  console.log('Testing Test 12: updatesRateBeforeSameBurstCatalogPricedAdd...');
+  const t12 = createTestBridge('session-t12');
+  // In Gemini's burst: add_line_item FIRST (for chini, default price 44), update_catalog_price SECOND (new price 55)
+  t12.geminiWs.simulateIncoming({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'call_add_12',
+          name: 'add_line_item',
+          args: { item_name: 'chini', quantity_text: '2 kilo' },
+        },
+        {
+          id: 'call_rate_12',
+          name: 'update_catalog_price',
+          args: { item_name: 'chini', new_price: '55' },
+        },
+      ],
+    },
+  });
+  await (t12.bridge as any).toolExecutionQueue;
+
+  const t12Results = t12.clientWs.sentMessages.map((m) => JSON.parse(m)).filter((m) => m.type === 'tool_result');
+  assert(t12Results.length === 2, `Expected 2 tool_results, got ${t12Results.length}`);
+
+  // Rate update executed first
+  assert(t12Results[0].tool === 'update_catalog_price', 'Rate update must execute first');
+  assert(t12Results[0].status === 'ok', 'Rate update should succeed');
+
+  // Add line item uses updated catalog price 55
+  assert(t12Results[1].tool === 'add_line_item', 'Line addition executes second');
+  assert(t12Results[1].status === 'ok', 'Line addition should succeed');
+  assert(t12Results[1].data?.unit_price === 55, 'Line addition must use updated catalog price 55');
+  assert(t12Results[1].data?.line_total === 110, 'Line total must be 2 * 55 = 110');
+  t12.bridge.destroy();
+  console.log('✅ Test 12 Passed: updatesRateBeforeSameBurstCatalogPricedAdd: Rate update applied before same-burst line addition.');
+
+  // Test 13: preservesExplicitOverrideAfterCatalogUpdate
+  console.log('Testing Test 13: preservesExplicitOverrideAfterCatalogUpdate...');
+  const t13 = createTestBridge('session-t13');
+  // update_catalog_price sets price to 60, but add_line_item has explicit per-line override 45
+  t13.geminiWs.simulateIncoming({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'call_rate_13',
+          name: 'update_catalog_price',
+          args: { item_name: 'chini', new_price: '60' },
+        },
+        {
+          id: 'call_add_13',
+          name: 'add_line_item',
+          args: { item_name: 'chini', quantity_text: '2 kilo', price_override: '45' },
+        },
+      ],
+    },
+  });
+  await (t13.bridge as any).toolExecutionQueue;
+
+  const t13Results = t13.clientWs.sentMessages.map((m) => JSON.parse(m)).filter((m) => m.type === 'tool_result');
+  assert(t13Results.length === 2, `Expected 2 tool_results, got ${t13Results.length}`);
+  assert(t13Results[1].data?.unit_price === 45, 'Unit price must be the explicit override 45');
+  assert(t13Results[1].data?.is_price_override === true, 'is_price_override must be true');
+  assert(t13Results[1].data?.line_total === 90, 'Line total must reflect explicit override: 2 * 45 = 90');
+  t13.bridge.destroy();
+  console.log('✅ Test 13 Passed: preservesExplicitOverrideAfterCatalogUpdate: Explicit line override preserved over catalog update.');
+
+  // Test 14: blocksDependentAddWhenRegistrationFails
+  console.log('Testing Test 14: blocksDependentAddWhenRegistrationFails...');
+  const t14 = createTestBridge('session-t14');
+  // Registration with invalid price (0) fails
+  t14.geminiWs.simulateIncoming({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'call_reg_14',
+          name: 'register_catalog_item',
+          args: { item_name: 'bad item', price_text: '0', unit_type: 'kg' },
+        },
+        {
+          id: 'call_add_14',
+          name: 'add_line_item',
+          args: { item_name: 'bad item', quantity_text: '1 kilo' },
+        },
+      ],
+    },
+  });
+  await (t14.bridge as any).toolExecutionQueue;
+
+  const t14Results = t14.clientWs.sentMessages.map((m) => JSON.parse(m)).filter((m) => m.type === 'tool_result');
+  assert(t14Results[0].status === 'error', 'Registration must fail');
+  assert(t14Results[1].status === 'error', 'Dependent add must be blocked');
+  assert(t14Results[1].message?.includes('Blocked: Catalog action'), 'Error message must specify blocked catalog action');
+
+  const t14Items = IN_MEMORY_SESSION_ITEMS.get('session-t14') || [];
+  assert(t14Items.length === 0, 'No session items should be created on failed dependent add');
+  t14.bridge.destroy();
+  console.log('✅ Test 14 Passed: blocksDependentAddWhenRegistrationFails: Dependent addition blocked without inserting row.');
+
+  // Test 15: continuesIndependentAddWhenCatalogActionFails
+  console.log('Testing Test 15: continuesIndependentAddWhenCatalogActionFails...');
+  const t15 = createTestBridge('session-t15');
+  t15.geminiWs.simulateIncoming({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'call_reg_15',
+          name: 'register_catalog_item',
+          args: { item_name: 'failing product', price_text: '0', unit_type: 'kg' },
+        },
+        {
+          id: 'call_add_dep_15',
+          name: 'add_line_item',
+          args: { item_name: 'failing product', quantity_text: '1 kilo' },
+        },
+        {
+          id: 'call_add_indep_15',
+          name: 'add_line_item',
+          args: { item_name: 'maida', quantity_text: '1 kilo' },
+        },
+      ],
+    },
+  });
+  await (t15.bridge as any).toolExecutionQueue;
+
+  const t15Results = t15.clientWs.sentMessages.map((m) => JSON.parse(m)).filter((m) => m.type === 'tool_result');
+  assert(t15Results[0].status === 'error', 'Registration fails');
+  assert(t15Results[1].status === 'error', 'Dependent add blocked');
+  assert(t15Results[2].status === 'ok', 'Independent valid item (maida) must succeed');
+  assert(t15Results[2].data?.canonical_name === 'Maida', 'Independent item must be Maida');
+  t15.bridge.destroy();
+  console.log('✅ Test 15 Passed: continuesIndependentAddWhenCatalogActionFails: Independent rows succeed despite unrelated catalog failure.');
+
+  // Test 16: ambiguousLineDoesNotInsertBeforeConfirmation
+  console.log('Testing Test 16: ambiguousLineDoesNotInsertBeforeConfirmation...');
+  const t16 = createTestBridge('session-t16');
+  t16.geminiWs.simulateIncoming({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'call_clear_16',
+          name: 'add_line_item',
+          args: { item_name: 'maida', quantity_text: '1 kilo' },
+        },
+        {
+          id: 'call_ambig_16',
+          name: 'add_line_item',
+          args: { item_name: 'namak', quantity_text: 'half kg' },
+        },
+      ],
+    },
+  });
+  await (t16.bridge as any).toolExecutionQueue;
+
+  const t16Items = IN_MEMORY_SESSION_ITEMS.get('session-t16') || [];
+  assert(t16Items.length === 1, `Expected exactly 1 item in session, got ${t16Items.length}`);
+  assert(t16Items[0].items?.canonical_name === 'Maida', 'Only unambiguous item (Maida) should be in session items');
+
+  const t16ClientMsgs = t16.clientWs.sentMessages.map((m) => JSON.parse(m));
+  const t16ConfRequired = t16ClientMsgs.find((m) => m.type === 'item_confirmation_required');
+  assert(Boolean(t16ConfRequired), 'item_confirmation_required must be emitted for ambiguous line');
+  t16.bridge.destroy();
+  console.log('✅ Test 16 Passed: ambiguousLineDoesNotInsertBeforeConfirmation: Ambiguous item held without session insertion.');
+
+  // Test 17: clearRowsCommitBeforeAmbiguousPrompt
+  console.log('Testing Test 17: clearRowsCommitBeforeAmbiguousPrompt...');
+  const t17 = createTestBridge('session-t17');
+  // Order in Gemini call: ambiguous first, clear second
+  t17.geminiWs.simulateIncoming({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'call_ambig_17',
+          name: 'add_line_item',
+          args: { item_name: 'namak', quantity_text: 'half kg' },
+        },
+        {
+          id: 'call_clear_17',
+          name: 'add_line_item',
+          args: { item_name: 'chini', quantity_text: '1 kilo' },
+        },
+      ],
+    },
+  });
+  await (t17.bridge as any).toolExecutionQueue;
+
+  const t17ClientMsgs = t17.clientWs.sentMessages.map((m) => JSON.parse(m));
+  const t17Results = t17ClientMsgs.filter((m) => m.type === 'tool_result');
+  assert(t17Results[0].status === 'ok', 'Clear line must commit first even when ambiguous call was earlier in Gemini batch');
+  assert(t17Results[0].data?.canonical_name === 'Sugar (Chini)', 'First committed item must be Sugar');
+  assert(t17Results[1].status === 'ambiguous', 'Ambiguous prompt emitted second');
+
+  // Verify item_confirmation_required appeared AFTER tool_result of clear line
+  const clearIndex = t17ClientMsgs.findIndex((m) => m.type === 'tool_result' && m.status === 'ok');
+  const ambigPromptIndex = t17ClientMsgs.findIndex((m) => m.type === 'item_confirmation_required');
+  assert(clearIndex < ambigPromptIndex, 'Clear line must be committed to client before item_confirmation_required is sent');
+  t17.bridge.destroy();
+  console.log('✅ Test 17 Passed: clearRowsCommitBeforeAmbiguousPrompt: Clear rows commit before ambiguity prompts.');
+
+  // Test 18: unknownItemDoesNotCreateCatalogRecord
+  console.log('Testing Test 18: unknownItemDoesNotCreateCatalogRecord...');
+  const t18 = createTestBridge('session-t18');
+  t18.geminiWs.simulateIncoming({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'call_unknown_18',
+          name: 'add_line_item',
+          args: { item_name: 'completely unknown product 9999', quantity_text: '1 packet' },
+        },
+      ],
+    },
+  });
+  await (t18.bridge as any).toolExecutionQueue;
+
+  const t18Results = t18.clientWs.sentMessages.map((m) => JSON.parse(m)).filter((m) => m.type === 'tool_result');
+  assert(t18Results[0].status === 'not_found', 'Unknown item must return not_found');
+  assert(t18Results[0].earcon === 'warning', 'not_found must have warning earcon');
+  const t18ClientMsgs = t18.clientWs.sentMessages.map((m) => JSON.parse(m));
+  const hasAmbig = t18ClientMsgs.some((m) => m.type === 'item_confirmation_required');
+  assert(!hasAmbig, 'Unknown item must not trigger item_confirmation_required or candidate creation');
+  t18.bridge.destroy();
+  // Test 19: registersUradDalViaVoiceCommandDuringActiveBill
+  console.log('Testing Test 19: registersUradDalViaVoiceCommandDuringActiveBill...');
+  const t19 = createTestBridge('session-t19');
+  t19.geminiWs.simulateIncoming({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'call_reg_urad_19',
+          name: 'register_catalog_item',
+          args: { item_name: 'urad dal', price_text: '120', unit_type: 'kg' },
+        },
+      ],
+    },
+  });
+  await (t19.bridge as any).toolExecutionQueue;
+
+  const t19ClientMsgs = t19.clientWs.sentMessages.map((m) => JSON.parse(m));
+  const t19Results = t19ClientMsgs.filter((m) => m.type === 'tool_result');
+  assert(t19Results.length === 1, `Expected 1 tool_result, got ${t19Results.length}`);
+  assert(t19Results[0].status === 'ok', 'Urad Dal registration must succeed');
+  assert(t19Results[0].message?.includes('120'), 'Registration message must confirm rate of 120');
+  assert(t19Results[0].detectedSpeech.includes('Register: "urad dal" at ₹120/kg'), 'Detected speech must format register_catalog_item');
+  t19.bridge.destroy();
+  console.log('✅ Test 19 Passed: registersUradDalViaVoiceCommandDuringActiveBill: "urad dal ko add karo - 120 rupya kilo" formats detected speech, registers to catalog, and notifies client.');
+
+  console.log('\n🎉 ALL 19 GEMINI LIVE BRIDGE TESTS PASSED SUCCESSFULLY!');
 }
 
 // Direct execution support

@@ -77,17 +77,18 @@ screen — no typing, no manual lookup, no manual arithmetic.
 \- Two item classes, each stored with **its own unit type and price basis**:
   - **Loose/weight-based** (sugar, atta, dal, etc.) — priced per kg, sold in fractional/variable weights.
   - **Fixed-count packaged** (tea packets, biscuits, soap, etc.) — priced per piece/packet, sold in whole units.
-- **Pack Sizes (`net_content`, `net_content_unit`)**: Packaged items store their net weight/volume content (e.g. 100g, 500g, 1000g, 250ml) to enable deterministic weight-to-packet conversions without model guesswork.
+- **Unit Categories**: Loose weight items (kg, g), liquids (litre), and count items (packet, piece) are strictly validated for category compatibility. Packaging variants are modeled via additive variant groups (e.g. Tata Salt 1kg packet vs Khula Namak 1kg loose).
+- **Pack Sizes (`net_content`, `net_content_unit`)**: (Post-v1 proposal): storing optional pack weight for automatic fraction-to-pack conversions.
 
 ### 3.3 Aliases & language
 
 - Spoken language is **Hinglish** (mixed Hindi/English), not pure Hindi or pure English.
-- **Iterative Alias Learning & Unrecognized Item Flow**:
-  - On unrecognized items (`not_found`), the server preserves the pending utterance in session context memory.
-  - The UI presents an inline 3-action card within `AmbiguityBanner`:
-    1. **Same as existing item**: Top-3 fuzzy suggestions + search box. On selection, maps alias → item, prompts confirmation on conflict, shows a 5-second undo toast, and auto-replays the line.
-    2. **Add as new item**: Prefilled form with spoken name and suggested unit; requires current price and pack size if packaged; creates item + alias and auto-replays the line.
-    3. **Ignore**: Discards the pending utterance.
+- **Unrecognized Items & Ambiguity**:
+  - On unrecognized items (`not_found`), the system surfaces an explicit warning banner with the heard phrase and never creates phantom catalog records.
+  - On ambiguity (`ambiguous`), items are deferred and held without insertion into the bill. Unambiguous sibling rows commit first. Candidate chips are displayed with numeric hotkeys (1-9); selecting an option only marks it selected in UI state; a separate deliberate Confirm action ("Confirm & Add" or Enter) validates against authoritative server catalog prices and atomically commits the single row. Pending items are session-scoped and expire after 5 minutes.
+- **Voice Burst Batch Priority & Catalog Safety**:
+  - Spoken bursts containing both catalog actions (registration or rate change) and line additions are executed as scheduled transactions: catalog actions commit first, then line additions resolve against the fresh catalog.
+  - If a catalog registration/update fails, same-burst line additions dependent on that SKU are blocked fail-closed, while independent valid items commit normally. Spoken per-line price overrides remain preserved over catalog updates.
 - **Colloquial quantity units** are in active use and parsed deterministically:
 
 &#x20; standard kg/g/piece:
@@ -116,7 +117,7 @@ screen — no typing, no manual lookup, no manual arithmetic.
 
 &#x20; resolve the item alias and \*\*write directly to the catalog's current price\*\*.
 
-- **Snapshot at add-time**: Catalog price applies to lines added after the update; existing lines keep their add-time price (snapshot). Correct an earlier line via voice (last row) or tap.
+- **Catalog price update & active-bill repricing**: Updating catalog rate permanently updates `items.current_price`, appends to `price_history`, and atomically reprices earlier non-override rows for that SKU in the current active session, recalculating line totals and subtotal. Negotiated per-line overrides (`is_price_override = true`) and past closed bills remain locked at their add-time price.
 
 \- \*\*Retain price-change history\*\* (item, old price, new price, timestamp) — an audit
 
@@ -158,11 +159,7 @@ is_price_override (bool), line_total, created_at
 
 
 
-\- Bill/session data retained for \*\*the last 2 days\*\* during this initial phase (a
-
-&#x20; rolling window, not permanent archival yet — revisit once reporting needs are
-
-&#x20; clearer).
+- Bill/session data is retained indefinitely in PostgreSQL pending an approved operational retention policy (revisit once reporting needs are clearer).
 
 \- \*\*Khata/credit customers are out of scope.\*\* Those accounts are already tracked in
 
@@ -239,9 +236,10 @@ is_price_override (bool), line_total, created_at
 
 ## 9. Explicitly Out of Scope (v1)
 
-- Multi-item-per-utterance parsing
+- Automatic pack-size conversions and inline alias auto-learning (post-v1 proposals; v1 uses variant groups and operator ambiguity banners)
+- Automated bill retention / expiry job (data retained indefinitely pending policy decision)
 - Always-listening / push-to-talk-less mode
-- Login/access control (single operator, gated by 4-digit SHOP_PIN)
+- Login/access control (single operator counter model, gated by 4-digit SHOP_PIN)
 - Khata/credit customer tracking
 - GST/tax breakdown
 - Automated discounts or rounding
@@ -250,10 +248,10 @@ is_price_override (bool), line_total, created_at
 
 ## 10. Resolved Architectural Decisions (Pre-Build Alignment)
 
-- **Mid-bill Price Update Semantics:** Snapshot at add-time. When a catalog price is updated mid-bill, previous lines remain locked at their historical rate (matching paper billing). Future lines use the new rate. Verbal and tap corrections remain available for individual row edits.
-- **Alias Correction & Auto-Learn UX:** Inline 1-tap quick-map card in `AmbiguityBanner`. Tapping an unmapped or misrecognized row opens options to map to an existing SKU or add a new item, with conflict confirmation and a 5-second "Undo Mapping" toast.
+- **Mid-bill Price Update Semantics:** Atomic active-bill repricing. When a catalog price is updated mid-bill, previous non-override lines for that SKU in the current active session are repriced to the new rate, recomputing line totals and subtotal. Negotiated per-line overrides remain locked to honor the agreed quote. Past closed bills are immutable.
+- **Alias Correction & Auto-Learn UX:** Post-v1 proposal. For v1, unrecognized items emit an operator warning banner in `components/AmbiguityBanner.tsx`, and ambiguous items display 1-tap candidate chips. Auto-learning from the UI is deferred to post-v1.
 - **Feedback Modality:** Subtle Web Audio API earcon chimes (high-pitch ding on success, gentle error tone on miss) + instant DOM visual update. Gemini TTS is suppressed to prevent acoustic mic feedback.
 - **Mic Control:** Hold-to-Talk with warm audio pipeline. Microphone and AudioWorklet are acquired once on first gesture and remain active. Audio streaming is gated on press/release with a 300ms pre-roll ring buffer and 300ms release tail. UI is non-blocking after release.
 - **Gemini Live Signaling:** Manual activity signaling (`automaticActivityDetection.disabled = true`, `activityStart`, `activityEnd`). Server buffers overlapping utterances during pending tool calls to avoid protocol errors.
 - **Access Gate & Deployment:** Cloud Run deployment with native HTTPS/WSS for tablet microphone `getUserMedia` permissions. Gated by a 4-digit `SHOP_PIN` stored in tablet `localStorage`.
-- **State Synchronization:** Supabase Realtime is the single authoritative source of truth for bill updates across devices. Server WebSocket is strictly an audio and session control pipe.
+- **State Synchronization (Option A):** PostgreSQL is authoritative for session/item rows. The custom Node.js server broadcasts `bill_items_changed` notifications over the authenticated WebSocket pipe (`/ws/live?pin=...`) to protect customer confidentiality while ensuring instantaneous tablet refresh.

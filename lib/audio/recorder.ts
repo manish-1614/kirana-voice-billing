@@ -48,15 +48,40 @@ export class PcmAudioRecorder {
   // Flush synchronization
   private pendingFlushResolver: (() => void) | null = null;
 
+  private activeDeviceId: string | null = null;
+  private activeDeviceLabel: string = 'Default Microphone';
+  private onDevicesChangeCallback: (() => void) | null = null;
+
   // Lifecycle listeners
   private boundVisibilityHandler: (() => void) | null = null;
   private boundDeviceChangeHandler: (() => void) | null = null;
 
   /**
+   * Enumerate available microphone devices with labels
+   */
+  static async getAudioInputDevices(): Promise<MediaDeviceInfo[]> {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
+      return [];
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices.filter((d) => d.kind === 'audioinput');
+    } catch (err) {
+      console.warn('[Recorder] Failed to enumerate audio devices:', err);
+      return [];
+    }
+  }
+
+  /**
    * Initializes the warm audio capture pipeline once (on first user gesture).
    */
-  async init(): Promise<void> {
-    if (this.isInitialized) return;
+  async init(deviceId?: string): Promise<void> {
+    if (this.isInitialized) {
+      if (deviceId && deviceId !== this.activeDeviceId) {
+        await this.switchDevice(deviceId);
+      }
+      return;
+    }
     if (this.isInitializing) {
       // Await in-flight initialization
       while (this.isInitializing) {
@@ -69,14 +94,22 @@ export class PcmAudioRecorder {
 
     try {
       // 1. Request microphone access
-      this.mediaStream = await navigator.mediaDevices.getUserMedia({
+      const constraints: MediaStreamConstraints = {
         audio: {
+          deviceId: deviceId ? { exact: deviceId } : undefined,
           channelCount: 1,
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
         },
-      });
+      };
+
+      this.mediaStream = await navigator.mediaDevices.getUserMedia(constraints);
+
+      const audioTrack = this.mediaStream.getAudioTracks()[0];
+      const settings = audioTrack?.getSettings ? audioTrack.getSettings() : undefined;
+      this.activeDeviceId = settings?.deviceId || deviceId || null;
+      this.activeDeviceLabel = audioTrack?.label || 'Default Microphone';
 
       // 2. Initialize AudioContext
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
@@ -119,6 +152,9 @@ export class PcmAudioRecorder {
       if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
         this.boundDeviceChangeHandler = () => {
           console.log('[Recorder] Audio device change detected.');
+          if (this.onDevicesChangeCallback) {
+            this.onDevicesChangeCallback();
+          }
         };
         navigator.mediaDevices.addEventListener('devicechange', this.boundDeviceChangeHandler);
       }
@@ -127,7 +163,7 @@ export class PcmAudioRecorder {
       this.startVolumeLoop();
 
       this.isInitialized = true;
-      console.log('[Recorder] Warm audio pipeline initialized and ready.');
+      console.log(`[Recorder] Warm audio pipeline ready on: ${this.activeDeviceLabel}`);
     } catch (err: any) {
       console.error('[Recorder] Initialization failed:', err);
       this.cleanupNodes();
@@ -135,6 +171,73 @@ export class PcmAudioRecorder {
     } finally {
       this.isInitializing = false;
     }
+  }
+
+  /**
+   * Seamlessly switches audio input device on the fly while preserving warm AudioContext & AudioWorklet
+   */
+  async switchDevice(deviceId: string): Promise<string> {
+    if (!this.isInitialized) {
+      await this.init(deviceId);
+      return this.activeDeviceLabel;
+    }
+
+    try {
+      const constraints: MediaStreamConstraints = {
+        audio: {
+          deviceId: deviceId ? { exact: deviceId } : undefined,
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      };
+
+      const newStream = await navigator.mediaDevices.getUserMedia(constraints);
+
+      // Disconnect and stop old stream/track
+      if (this.sourceNode) {
+        try {
+          this.sourceNode.disconnect();
+        } catch {}
+      }
+      if (this.mediaStream) {
+        try {
+          this.mediaStream.getTracks().forEach((track) => track.stop());
+        } catch {}
+      }
+
+      this.mediaStream = newStream;
+
+      if (this.audioContext && this.analyserNode && this.workletNode) {
+        this.sourceNode = this.audioContext.createMediaStreamSource(this.mediaStream);
+        this.sourceNode.connect(this.analyserNode);
+        this.sourceNode.connect(this.workletNode);
+      }
+
+      const audioTrack = newStream.getAudioTracks()[0];
+      const settings = audioTrack?.getSettings ? audioTrack.getSettings() : undefined;
+      this.activeDeviceId = settings?.deviceId || deviceId || null;
+      this.activeDeviceLabel = audioTrack?.label || 'Microphone';
+
+      console.log(`[Recorder] Switched microphone to: ${this.activeDeviceLabel} (${this.activeDeviceId})`);
+      return this.activeDeviceLabel;
+    } catch (err: any) {
+      console.error('[Recorder] Failed to switch microphone:', err);
+      throw err;
+    }
+  }
+
+  getActiveDeviceId(): string | null {
+    return this.activeDeviceId;
+  }
+
+  getActiveDeviceLabel(): string {
+    return this.activeDeviceLabel;
+  }
+
+  setOnDeviceChange(callback: (() => void) | null): void {
+    this.onDevicesChangeCallback = callback;
   }
 
   /**
@@ -189,10 +292,13 @@ export class PcmAudioRecorder {
   async start(
     onChunk: (chunk: ArrayBuffer) => void,
     onVolume?: (level: number) => void,
-    onInterimTranscript?: (text: string) => void
+    onInterimTranscript?: (text: string) => void,
+    deviceId?: string
   ): Promise<void> {
     if (!this.isInitialized) {
-      await this.init();
+      await this.init(deviceId);
+    } else if (deviceId && deviceId !== this.activeDeviceId) {
+      await this.switchDevice(deviceId);
     }
 
     // Resume AudioContext if suspended (e.g. browser power saving)
@@ -272,6 +378,21 @@ export class PcmAudioRecorder {
     console.log(`[Recorder] Recording stopped. Total: ${audioMsSent}ms (Pre-roll: ${prerollMs}ms, Tail: ${RELEASE_TAIL_MS}ms). Audio graph kept warm.`);
 
     return { audioMsSent, prerollMs };
+  }
+
+  /**
+   * Immediately cancels recording without capturing release tail (for gesture abort or transport error)
+   */
+  cancel(): void {
+    if (!this.isRecording) return;
+    this.stopSpeechRecognition();
+    this.isRecording = false;
+    this.activeOnChunk = null;
+    this.activeOnVolume = null;
+    this.activeOnInterimTranscript = null;
+    this.pendingFlushResolver = null;
+    this.prerollChunks = [];
+    console.log('[Recorder] Recording cancelled immediately.');
   }
 
   /**

@@ -23,6 +23,9 @@ import {
   SessionContext,
   ToolExecutionResult,
 } from './tool-dispatcher';
+import { planToolCallBatch, PlannedToolCall } from './tool-call-batch';
+import { registerPendingConfirmation } from './pending-item-confirmations';
+import { normalizeHinglish } from './item-resolver';
 
 export interface GeminiBridgeOptions {
   apiKey: string;
@@ -31,6 +34,8 @@ export interface GeminiBridgeOptions {
   model?: string;
   onContextChange?: (updatedContext: SessionContext) => void;
   geminiWs?: WebSocket;
+  dispatcher?: (toolName: string, args: any, context: SessionContext) => Promise<ToolExecutionResult>;
+  supabaseClient?: any;
 }
 
 export class GeminiLiveBridge {
@@ -41,6 +46,8 @@ export class GeminiLiveBridge {
   private sessionContext: SessionContext;
   private onContextChange?: (updatedContext: SessionContext) => void;
   private customGeminiWs?: WebSocket;
+  private dispatcher?: (toolName: string, args: any, context: SessionContext) => Promise<ToolExecutionResult>;
+  private supabaseClient?: any;
 
   private isGeminiReady = false;
   private isDestroyed = false;
@@ -72,6 +79,8 @@ export class GeminiLiveBridge {
     this.model = options.model || process.env.GEMINI_MODEL || 'models/gemini-2.5-flash-native-audio-latest';
     this.onContextChange = options.onContextChange;
     this.customGeminiWs = options.geminiWs;
+    this.dispatcher = options.dispatcher;
+    this.supabaseClient = options.supabaseClient;
 
     this.connect();
   }
@@ -151,14 +160,16 @@ export class GeminiLiveBridge {
               text: [
                 'You are a silent billing assistant at a kirana shop counter in Ranchi. The shopkeeper speaks Hinglish.',
                 'Rules:',
-                '1. On items and quantities, call add_line_item for each item/quantity pair in the utterance. If the operator speaks multiple items in one burst (e.g. "chini aadha kilo, atta ek kilo, chai patti do packet"), emit a separate add_line_item call for each one in order. Each call must represent exactly one item and its own quantity. Never combine several items into one item name or quantity.',
+                '1. On customer item purchases and quantities, call add_line_item for each item/quantity pair in the utterance. If the operator speaks multiple items in one burst (e.g. "chini aadha kilo, atta ek kilo, chai patti do packet"), emit a separate add_line_item call for each one in order. Each call must represent exactly one item and its own quantity. Never combine several items into one item name or quantity.',
                 '2. Pass price_override only if a specific sale rate is quoted for that item ("chini aadha kilo, 70 rupaye me lagao", "atta ek kilo, rate 35"). In multi-item bursts, attach each spoken price_override strictly to the item it describes. Pass price_override as spoken (e.g. "70", "nabbe", "rate 35"). Do not carry an override across calls.',
                 '3. Corrections to the last row ("chini nahi, aata", "quantity 1 kilo karo", "wo hata do") -> edit_last_line_item.',
                 '4. "total batao" / "bill complete" -> close_bill.',
-                '5. "chini ka rate 75 karo" (explicit permanent catalog rate change) -> update_catalog_price. Never confuse a one-sale negotiated rate with a permanent catalog update.',
+                '5. "chini ka rate 75 karo" (explicit permanent catalog rate change for an existing item) -> update_catalog_price. Never confuse a one-sale negotiated rate with a permanent catalog update.',
                 '6. "token 12 kholo" -> open_session. "naya bill" -> start_new_bill.',
                 '7. Output item_name and quantity_text in Roman script (Hinglish), never Devanagari. Pass quantity_text and price_override exactly as spoken; do not convert or compute numbers.',
                 '8. Never speak conversational filler; the screen and audio cues are the response.',
+                '9. Catalog registration commands (e.g. "urad dal ko add karo - 120 rupya kilo", "urad dal ko add karo 120 rupya kilo", "urad dal 120 rupya kilo add karo", "naya item register karo urad dal 120 rupaye kilo"): Whenever the utterance specifies an item name, a unit price rate (e.g. "120 rupya kilo", "80 rupaye litre", "10 rupya packet"), and an add/register verb ("add karo", "register karo", "jodo"), ALWAYS call register_catalog_item with item_name, price_text, and unit_type, even if a customer bill is currently active. Do NOT call add_line_item for these. Registering an item only updates the catalog; it does not add a line item to the active bill.',
+                '10. Catalog merges or deletions require explicit PIN verification and owner confirmation. Never execute automatic unverified catalog item merges or deletions over voice.',
               ].join('\n'),
             },
           ],
@@ -309,6 +320,33 @@ export class GeminiLiveBridge {
   }
 
   /**
+   * Immediately aborts active speech turn, clears buffers, and restores idle status
+   */
+  public cancelSpeech() {
+    this.audioChunks = [];
+    this.totalBufferedBytes = 0;
+    this.isSpeechQueued = false;
+    this.isSpeechEndQueued = false;
+    this.queuedAudioChunks = [];
+
+    if (this.hasUtteranceActive) {
+      this.hasUtteranceActive = false;
+      if (this.geminiWs && this.geminiWs.readyState === WebSocket.OPEN && this.isGeminiReady) {
+        this.geminiWs.send(JSON.stringify({
+          realtimeInput: {
+            activityEnd: {},
+          },
+        }));
+      }
+    }
+
+    this.notifyClient({
+      type: 'status_change',
+      status: 'idle',
+    });
+  }
+
+  /**
    * Text simulation mode: sends simulated text prompt for testing or manual input
    */
   public sendUserText(text: string) {
@@ -346,8 +384,15 @@ export class GeminiLiveBridge {
   /**
    * Updates the active session context bound to this connection
    */
-  public updateSessionContext(newContext: SessionContext) {
-    this.sessionContext = newContext;
+  public updateSessionContext(newContext: Partial<SessionContext> | SessionContext) {
+    this.sessionContext = { ...this.sessionContext, ...newContext };
+  }
+
+  /**
+   * Returns current active session context bound to this bridge
+   */
+  public getSessionContext(): SessionContext {
+    return this.sessionContext;
   }
 
   /**
@@ -447,20 +492,67 @@ export class GeminiLiveBridge {
    * Executes a batch of tool calls for a turn, streams individual notifications to the client tablet,
    * groups all function responses into one message back to Gemini Live, and releases queued speech.
    */
+  /**
+   * Executes a batch of tool calls for a turn:
+   * 1. Partitions batch into priority groups (catalog mutations -> bill additions -> controls).
+   * 2. Executes catalog mutations first and tracks outcomes.
+   * 3. Blocks dependent adds if catalog mutations fail; holds ambiguous additions as server-scoped pending confirmations.
+   * 4. Commits unambiguous additions and publishes ambiguity prompts after clear lines.
+   * 5. Groups all function responses into one correlated message back to Gemini Live preserving original IDs.
+   */
   private async executeBatchAndRespond(calls: { name: string; args: any; id: string }[]) {
-    const functionResponses: Array<{ id: string; response: { output: any } }> = [];
+    // 1. Plan and partition batch into priority groups
+    const plan = planToolCallBatch(calls);
 
-    for (const call of calls) {
+    if (!plan.isValid) {
+      console.warn(`[Gemini Bridge] ⚠️ Rejected unsafe mixed batch: ${plan.incompatibleReason}`);
+      this.notifyClient({
+        type: 'tool_result',
+        tool: 'batch',
+        status: 'error',
+        earcon: 'warning',
+        message: plan.incompatibleReason || 'Incompatible mixed control commands in single utterance',
+        session: this.sessionContext,
+      });
+
+      const functionResponses = calls.map((call) => ({
+        id: call.id,
+        response: {
+          output: {
+            status: 'error',
+            message: plan.incompatibleReason,
+          },
+        },
+      }));
+
+      if (this.geminiWs && this.geminiWs.readyState === WebSocket.OPEN && functionResponses.length > 0) {
+        this.geminiWs.send(JSON.stringify({ toolResponse: { functionResponses } }));
+      }
+
+      this.isToolTurnPending = false;
+      this.dispatchQueuedSpeechIfAny();
+      return;
+    }
+
+    const responsesByCallId = new Map<string, { status: string; message?: string; data?: any }>();
+    const failedCatalogItems = new Set<string>();
+
+    const catalogCalls = plan.plannedCalls.filter((c) => c.category === 'catalog_mutation');
+    const billAddCalls = plan.plannedCalls.filter((c) => c.category === 'bill_addition');
+    const otherCalls = plan.plannedCalls.filter(
+      (c) => c.category !== 'catalog_mutation' && c.category !== 'bill_addition'
+    );
+
+    const executeCall = async (call: PlannedToolCall): Promise<ToolExecutionResult> => {
       const toolStartTime = Date.now();
-      const toolCallLatency = this.utteranceEndTime ? (toolStartTime - this.utteranceEndTime) : 0;
+      const toolCallLatency = this.utteranceEndTime ? toolStartTime - this.utteranceEndTime : 0;
       const detectedSpeech = this.formatDetectedSpeech(call.name, call.args);
 
-      console.log(`\n[Gemini Bridge] 🛠️ Tool Call Received (${toolCallLatency}ms post-utterance):`);
+      console.log(`\n[Gemini Bridge] 🛠️ Tool Call Received (${toolCallLatency}ms post-utterance) [Priority: ${call.category}]:`);
       console.log(`   Tool: ${call.name}`);
       console.log(`   Args:`, JSON.stringify(call.args));
       console.log(`   Detected Speech: ${detectedSpeech}`);
 
-      // Notify client immediately about detected speech before DB commit
       this.notifyClient({
         type: 'voice_detected',
         tool: call.name,
@@ -468,17 +560,18 @@ export class GeminiLiveBridge {
         args: call.args,
       });
 
-      // Execute tool against Supabase database
-      const result: ToolExecutionResult = await dispatchToolCall(call.name, call.args, this.sessionContext);
+      const result: ToolExecutionResult = this.dispatcher
+        ? await this.dispatcher(call.name, call.args, this.sessionContext)
+        : await dispatchToolCall(call.name, call.args, this.sessionContext, this.supabaseClient);
+
       const dbCommitTime = Date.now();
       const dbLatency = dbCommitTime - toolStartTime;
-      const totalLatency = this.utteranceEndTime ? (dbCommitTime - this.utteranceEndTime) : dbLatency;
+      const totalLatency = this.utteranceEndTime ? dbCommitTime - this.utteranceEndTime : dbLatency;
 
       console.log(`[Gemini Bridge] 💾 Tool Result [${result.status}] in ${dbLatency}ms (Total: ${totalLatency}ms | AudioSent: ${this.lastAudioMsSent}ms, PreRoll: ${this.lastPrerollMs}ms):`);
       console.log(`   Message: ${result.message || ''}`);
       console.log(`   Earcon:  ${result.earcon}`);
 
-      // Update internal session context if changed (e.g. start_new_bill, close_bill, open_session)
       if (result.contextUpdate) {
         this.sessionContext = {
           ...this.sessionContext,
@@ -489,7 +582,14 @@ export class GeminiLiveBridge {
         }
       }
 
-      // Notify the client tablet with individual row update, earcon cue, and latency metrics
+      return {
+        ...result,
+        _telemetry: { toolCallLatency, dbLatency, totalLatency, detectedSpeech },
+      } as any;
+    };
+
+    const emitToolResultNotification = (call: PlannedToolCall, result: any) => {
+      const tel = result._telemetry || {};
       this.notifyClient({
         type: 'tool_result',
         tool: call.name,
@@ -497,32 +597,141 @@ export class GeminiLiveBridge {
         earcon: result.earcon,
         message: result.message,
         data: result.data,
-        detectedSpeech,
+        detectedSpeech: tel.detectedSpeech || this.formatDetectedSpeech(call.name, call.args),
         args: call.args,
         session: this.sessionContext,
         latency: {
-          geminiLiveMs: toolCallLatency,
-          dbCommitMs: dbLatency,
-          totalMs: totalLatency,
+          geminiLiveMs: tel.toolCallLatency || 0,
+          dbCommitMs: tel.dbLatency || 0,
+          totalMs: tel.totalLatency || 0,
         },
         telemetry: {
           audioMsSent: this.lastAudioMsSent,
           prerollMs: this.lastPrerollMs,
         },
       });
+    };
 
-      // Collect response for grouped toolResponse message
-      functionResponses.push({
-        id: call.id,
-        response: {
-          output: {
-            status: result.status,
-            message: result.message,
-            data: result.data,
-          },
+    // Priority 0: Session Init (if start_new_bill was at index 0)
+    const p0SessionInit = plan.plannedCalls.filter(
+      (c) => c.name === 'start_new_bill' && c.originalIndex === 0
+    );
+    for (const call of p0SessionInit) {
+      const res = await executeCall(call);
+      emitToolResultNotification(call, res);
+      responsesByCallId.set(call.id, { status: res.status, message: res.message, data: res.data });
+    }
+
+    // Priority 1: Execute all catalog mutations first
+    for (const call of catalogCalls) {
+      const res = await executeCall(call);
+      if (res.status !== 'ok') {
+        const rawItemName = call.args?.item_name || call.args?.canonical_name || '';
+        if (rawItemName) failedCatalogItems.add(normalizeHinglish(rawItemName));
+        if (call.args?.alias_text) failedCatalogItems.add(normalizeHinglish(call.args.alias_text));
+      }
+      emitToolResultNotification(call, res);
+      responsesByCallId.set(call.id, { status: res.status, message: res.message, data: res.data });
+    }
+
+    // Priority 2: Execute bill line additions (with dependent safety and ambiguity hold)
+    const pendingAmbiguities: Array<{ call: PlannedToolCall; pending: any; result: any }> = [];
+
+    for (const call of billAddCalls) {
+      const normAddName = normalizeHinglish(call.args?.item_name || '');
+      if (failedCatalogItems.has(normAddName)) {
+        // Dependent line blocked because its catalog mutation failed
+        const blockedMsg = `Blocked: Catalog action for "${call.args.item_name}" failed. Cannot add dependent bill line.`;
+        const blockedResult: ToolExecutionResult = {
+          status: 'error',
+          message: blockedMsg,
+          earcon: 'warning',
+        };
+        const tel = {
+          toolCallLatency: 0,
+          dbLatency: 0,
+          totalLatency: 0,
+          detectedSpeech: this.formatDetectedSpeech(call.name, call.args),
+        };
+        emitToolResultNotification(call, { ...blockedResult, _telemetry: tel });
+        responsesByCallId.set(call.id, { status: 'error', message: blockedMsg });
+        continue;
+      }
+
+      const res = await executeCall(call);
+
+      if (res.status === 'ambiguous') {
+        // Hold ambiguous outcome; register in server-owned pending confirmation store
+        const candidates = (res.data?.candidates || []).map((c: any) => ({
+          id: c.id,
+          canonical_name: c.canonical_name,
+          unit_type: c.unit_type,
+          current_price: c.current_price,
+          similarity: c.similarity,
+        }));
+
+        const pending = registerPendingConfirmation({
+          originalCallId: call.id,
+          sessionId: this.sessionContext.sessionId,
+          utteranceQuery: call.args?.item_name || '',
+          item_name: call.args?.item_name || '',
+          quantity_text: call.args?.quantity_text || '',
+          parsedQuantity: res.data?.quantity || 1,
+          unit_type: candidates[0]?.unit_type || 'piece',
+          price_override: typeof call.args?.price_override === 'number' ? call.args.price_override : undefined,
+          candidates,
+        });
+
+        pendingAmbiguities.push({ call, pending, result: res });
+        responsesByCallId.set(call.id, {
+          status: 'ambiguous',
+          message: res.message,
+          data: { ...res.data, pendingId: pending.pendingId },
+        });
+      } else {
+        // Unambiguous line addition committed
+        emitToolResultNotification(call, res);
+        responsesByCallId.set(call.id, { status: res.status, message: res.message, data: res.data });
+      }
+    }
+
+    // Priority 3: Non-catalog corrections / controls (excluding session init already run)
+    const remainingControls = otherCalls.filter((c) => !(c.name === 'start_new_bill' && c.originalIndex === 0));
+    for (const call of remainingControls) {
+      const res = await executeCall(call);
+      emitToolResultNotification(call, res);
+      responsesByCallId.set(call.id, { status: res.status, message: res.message, data: res.data });
+    }
+
+    // Priority 4: Publish pending ambiguity prompts AFTER all clear additions have committed
+    for (const item of pendingAmbiguities) {
+      this.notifyClient({
+        type: 'item_confirmation_required',
+        pendingId: item.pending.pendingId,
+        originalCallId: item.call.id,
+        utteranceQuery: item.pending.utteranceQuery,
+        itemName: item.pending.item_name,
+        quantityDisplay: item.pending.quantity_text,
+        candidates: item.pending.candidates,
+        session: this.sessionContext,
+      });
+
+      emitToolResultNotification(item.call, {
+        ...item.result,
+        data: {
+          ...item.result.data,
+          pendingId: item.pending.pendingId,
         },
       });
     }
+
+    // Correlate one Gemini functionResponse for every original call ID in original order
+    const functionResponses = calls.map((c) => ({
+      id: c.id,
+      response: {
+        output: responsesByCallId.get(c.id) || { status: 'ok' },
+      },
+    }));
 
     // 1. Send single grouped toolResponse message back to Gemini Live once all calls in batch complete
     if (this.geminiWs && this.geminiWs.readyState === WebSocket.OPEN && functionResponses.length > 0) {
@@ -610,6 +819,8 @@ export class GeminiLiveBridge {
         return `"token ${args.token_number} kholo"`;
       case 'start_new_bill':
         return '"naya bill" (New Bill)';
+      case 'register_catalog_item':
+        return `Register: "${args.item_name}" at ₹${args.price_text}/${args.unit_type || 'kg'}`;
       default:
         return `${toolName}`;
     }

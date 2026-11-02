@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShoppingBag, Wifi, WifiOff, History, Key, CheckCircle2, Mic, Command, Keyboard, X } from 'lucide-react';
+import { ShoppingBag, Wifi, WifiOff, History, Key, CheckCircle2, Mic, Command, Keyboard, X, GitMerge } from 'lucide-react';
 import { SessionContext } from '@/lib/tool-dispatcher';
 
 interface HeaderProps {
@@ -9,6 +9,7 @@ interface HeaderProps {
   micState: 'idle' | 'listening' | 'processing';
   onOpenRecent: () => void;
   onOpenPin: () => void;
+  onOpenMergeModal?: () => void;
   hasValidPin: boolean;
 }
 
@@ -19,6 +20,7 @@ export const Header: React.FC<HeaderProps> = ({
   micState,
   onOpenRecent,
   onOpenPin,
+  onOpenMergeModal,
   hasValidPin,
 }) => {
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
@@ -77,7 +79,7 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
 
-          {/* Right: Shortcuts Guide, Status, Recent Bills & PIN */}
+          {/* Right: Shortcuts Guide, Status, Recent Bills, Merge & PIN */}
           <div className="flex items-center gap-2 sm:gap-2.5">
             {/* Keyboard Shortcuts Trigger Button */}
             <button
@@ -88,6 +90,18 @@ export const Header: React.FC<HeaderProps> = ({
               <Keyboard className="w-3.5 h-3.5 text-amber-400" />
               <span>Keys</span>
             </button>
+
+            {/* Merge Items Button */}
+            {onOpenMergeModal && (
+              <button
+                onClick={onOpenMergeModal}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700/80 text-slate-300 text-xs font-semibold transition-all active:scale-95 shadow-xs"
+                title="Merge duplicate catalog items"
+              >
+                <GitMerge className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden sm:inline">Merge</span>
+              </button>
+            )}
 
             {/* Audio / Engine Status indicator */}
             <div className="hidden md:flex items-center gap-2 bg-slate-800/80 border border-slate-700/80 rounded-lg px-2.5 py-1.5 text-xs">

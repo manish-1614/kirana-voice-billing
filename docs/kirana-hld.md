@@ -35,18 +35,20 @@
 │  - item_aliases (pg_trgm index, unique aliases)         │
 │  - price_history (audit log)                            │
 │  - sessions (IST date, token_number, subtotal trigger)  │
-│  - session_items (immutable price snapshot)             │
-│                                                         │
-│  ──▶ Supabase Realtime Broadcasts ──▶ All Tablet/Phone  │
-│      (Single Source of Truth for Bill State)            │
-└─────────────────────────────────────────────────────────┘
+│  - session_items (unit_price snapshot, check constraints)│
+│  - Retained indefinitely (no auto-expiry for v1)         │
+└───────────────────────────┬─────────────────────────────┘
+                            │ Service Role writes & reads
+                            ▼
+     Server-Broadcast WebSocket Gateway (`/ws/live?pin=...`)
+     (Broadcasting bill_items_changed to authenticated tablets)
 ```
 
 ### Key Architectural Principles
 1. **Deployment & Microphone Access**: Deployed directly to Google Cloud Run (containerized via Docker). Cloud Run provides native TLS (`https://` and `wss://`), satisfying browser `getUserMedia` security constraints for counter tablets without local certificate hurdles.
 2. **Access Gate & Cost Protection**: Because the Cloud Run URL is publicly reachable, access is gated by a 4-digit `SHOP_PIN`. The tablet prompts once and saves it in `localStorage`. The server validates this secret on the WebSocket handshake (`wss://...?pin=...`) and on all API routes (`x-shop-pin` header) before touching the Gemini Live API or database.
-3. **State Synchronization**: Supabase Realtime is the **single source of truth** for all bill row changes. When Gemini Live tool calls insert or edit rows, or when the shopkeeper tap-edits rows, the write hits Postgres and Realtime broadcasts the delta to all listening devices. The custom server's WebSocket is strictly an audio and control pipe.
-4. **Latency & Observability**: Every voice turn logs end-to-end latency breakdowns: `Audio End -> Gemini Tool Call -> DB Resolution -> Postgres Commit -> Client Realtime Received`.
+3. **State Synchronization (Option A - Server-Broadcast Realtime)**: PostgreSQL is the single source of truth for all bill row changes. To prevent leaking customer billing data over public anon Supabase Realtime channels (Audit F1), billing tables (`sessions`, `session_items`, `price_history`) are restricted to `service_role`. The custom Node.js server broadcasts `bill_items_changed` notifications over the authenticated WebSocket pipe (`/ws/live?pin=...`), prompting connected client tablets to refetch via protected API routes.
+4. **Latency & Observability**: Every voice turn logs end-to-end latency breakdowns: `Audio End -> Gemini Tool Call -> DB Resolution -> Postgres Commit -> Client WS Broadcast`.
 
 ---
 
@@ -243,44 +245,51 @@ Rules:
 `quantity_text` → deterministic parser (`lib/quantity-parser.ts`) → `{ quantity, base_unit, spoken_label, category }`. The model's numeric interpretation is never trusted.
 `item_name` → alias resolver (`lib/item-resolver.ts`, `resolve_item_by_alias`) → item candidates.
 
-**Pack-size conversion & unit compatibility rules:**
-1. **Packaged SKU with `net_content`**:
-   - If resolved item has `unit_type in ('packet', 'piece')` and `net_content` is NOT NULL:
-     - Convert spoken amount and `net_content` to common base units (grams for weight, ml for volume).
-     - Calculate packet multiplier: `n = spoken_amount / net_content`.
-     - Integer check with ±1% tolerance: `Math.abs(n - Math.round(n)) / n <= 0.01`.
-     - If within tolerance: `quantity = Math.round(n)` packets. Unit price used is the item's packet price (`current_price` or `price_override`). `spoken_quantity_label` records e.g. `"100g = 1 packet"` or `"200g = 2 packets"`.
-     - If NOT an integer multiple (e.g. 150g on a 100g pack): reject with `unit_mismatch` status and descriptive message: `"Unit mismatch: Spoken 150g does not match 100g pack size for Haldi Powder 100g"`. Never round silently.
-2. **Packaged SKU with NULL `net_content`**:
-   - Return resolvable state `pack_size_missing` prompting a one-time inline form on the tablet to specify `net_content` and `net_content_unit` ('g' | 'ml'). On save, update `items` and automatically replay the pending line.
-3. **Loose SKU sold per kg**:
-   - Spoken count (e.g. "2 packet chini") is rejected with `unit_mismatch` as today.
-4. **Tie-breaking between Loose and Packaged SKUs**:
-   - When an alias matches both a loose SKU (e.g. "atta" loose kg) and a packaged SKU (e.g. "Aashirvaad Atta 5kg packet"):
-     - Tie-break first by spoken unit family (weight/volume vs count).
-     - If spoken as weight, check if spoken amount matches a packaged SKU's `net_content` or integer multiple.
-     - If exactly one packaged SKU matches, select it; if multiple packaged SKUs match multiples (e.g. 200g matches 100g x2 and 200g x1), return `ambiguous` with candidate chips.
-5. **Rounding & Line Total Calculation**:
+**Unit compatibility and variant group rules [v1 implemented]:**
+1. **Deterministic Unit Category Compatibility**:
+   - `lib/quantity-parser.ts` categorizes items into `weight` (`kg`, `g`), `liquid` (`litre`), or `count` (`packet`, `piece`).
+   - If spoken unit does not match the catalog unit's category (e.g. "2 packet chini" when Sugar is sold in kg, or "aadha kilo" for a packaged tea packet), it is rejected immediately with status `unit_mismatch`.
+   - Positive quantity enforcement: non-positive quantities (<= 0), empty text, and unrecognized colloquial phrases fail closed without guessing or defaulting to 1 unit.
+2. **Variant Groups for Loose vs Packaged SKUs**:
+   - Items with multiple forms belong to a `variant_groups` relation (e.g. *Usna Chawal* or *Namak*).
+   - Spoken group aliases (e.g. *"namak"*) resolve to the default SKU (*"Tata Salt 1kg"*). If the spoken unit was *"half kg"*, the dispatcher detects the unit category difference, surfaces `status: 'ambiguous'`, and offers the alternative variant (*"Khula Namak (Loose Salt)"* sold in kg) for 1-tap confirmation.
+   - Exact SKU phrases (e.g. *"baskathi"*, *"loose salt"*) resolve directly to the exact SKU.
+3. **Rounding & Line Total Calculation**:
    - `line_total = Math.round(quantity * unit_price_used * 100) / 100` (round half up to 2 decimal places).
-   - Snapshot `unit_price_used` into `session_items`. Trigger `trg_session_items_subtotal` updates `sessions.subtotal`.
+   - Snapshot `unit_price_used` into `session_items`. Database trigger `trg_session_items_subtotal` updates `sessions.subtotal`.
 
-3.6 Tool-response contract & Unrecognized item flow `[decided]`
-Every handler returns a structured object to the model and emits an earcon cue to the browser:
+**Proposed Post-v1 Pack-Size Automatic Conversion [proposed]:**
+- (Post-v1 proposal): Storing optional `net_content` and `net_content_unit` in `items` table to allow automatic conversion of spoken weights to integer packet multiples (e.g. "200g" on a 100g pack size converting to 2 packets within a ±1% tolerance). Not implemented in v1.
+
+3.6 Tool-response contract, Batch Scheduling & Operator Feedback `[decided]`
+Every function-call burst is planned as an utterance transaction plan via `lib/tool-call-batch.ts`:
+1. **Priority 1: Catalog mutations** (`register_catalog_item`, `update_catalog_price`) execute and commit first in relative order.
+2. **Priority 2: Unambiguous line additions** (`add_line_item`) resolve against the newly updated catalog and commit to `session_items`.
+3. **Priority 3: Non-catalog controls** execute in relative order.
+4. **Priority 4: Ambiguity prompts** (`item_confirmation_required`) are published to the client only after all clear rows commit.
+
+**Dependent Safety:**
+- If a catalog registration or rate update fails, any same-burst line addition dependent on that SKU is blocked fail-closed with an error rather than adding at a stale or invented rate. Independent valid rows proceed unaffected.
+
+**Ambiguity Deferral & Explicit Confirmation Protocol:**
+- Ambiguous line items are never inserted into `session_items` prior to explicit operator confirmation.
+- The server generates an opaque pending record (`lib/pending-item-confirmations.ts`) with a 5-minute TTL, bound to the originating session and server-validated candidates.
+- The client UI renders independent pending cards. Selecting a candidate (via tap or 1-9 keyboard shortcut) only marks that candidate selected in client UI state.
+- Deliberate confirmation (clicking "Confirm & Add" or pressing Enter) sends `{ type: 'confirm_pending_item', pendingId, selectedCandidateId }`.
+- The server atomically consumes the pending record once, verifies active session and candidate membership, checks current authoritative catalog pricing, and inserts exactly one line item into `session_items`.
+- Dismissal sends `{ type: 'dismiss_pending_item', pendingId }` which discards the pending item without any database write.
+
 `status` | Meaning | Earcon | UI
 --- | --- | --- | ---
 `ok` | Row added/edited/closed | chime | Row appears via Realtime
-`not_found` | No alias above threshold | two-tone warning | Unrecognized item card with 3 actions
-`ambiguous` | Top-2 candidates within margin | two-tone warning | Candidate chips to pick from
-`unit_mismatch` | Spoken unit incompatible / not pack multiple | two-tone warning | Inline warning banner with pack size details
-`pack_size_missing` | Packaged item lacks net_content | two-tone warning | Inline prompt to set pack size & replay
-`no_active_session` / `error` | Server-side failure | two-tone warning | Toast + retry
+`not_found` | No alias above threshold | two-tone warning | Unrecognized item banner with spoken query
+`ambiguous` | Multiple candidates or variant mismatch | two-tone warning | Deferred from bill; candidate selection + Confirm button
+`unit_mismatch` | Spoken unit incompatible with item category | two-tone warning | Inline warning banner with unit mismatch details
+`no_active_session` / `error` | Server-side failure or invalid quantity | two-tone warning | Error banner + retry / modal stays open
 
-**Unrecognized Item Flow (`not_found`):**
-- Server stores the pending utterance `{ raw_item_name, quantity_text, price_override, parsed_quantity, target_unit, spoken_label }` in-memory on the active connection / session context.
-- UI displays an inline 3-action card within `components/AmbiguityBanner.tsx`:
-  1. **"Same as an existing item"**: Displays top-3 fuzzy suggestions plus a search box over catalog items. On selection, sends `resolve_pending_item` WS message with `action: 'map_existing'`. Server upserts `alias_text -> item_id` into `item_aliases` (prompting confirmation if the alias already maps to a different item), shows a 5-second "Undo Mapping" toast, and immediately replays the pending line into `session_items`.
-  2. **"Add as new item"**: Displays an inline form prefilled with the spoken name; suggests `unit_type` from the spoken unit (kg/g → kg, packet → packet, ml/litre → litre); requires `current_price`; requires `net_content` and `net_content_unit` if `unit_type` is packet/piece. On save, creates the item in `items`, inserts the alias into `item_aliases`, and automatically replays the pending line.
-  3. **"Ignore"**: Discards the pending utterance.
+**Unrecognized Item Handling (`not_found`):**
+- In v1, unrecognized items (`not_found`) emit a clear operator-visible warning banner in `components/AmbiguityBanner.tsx` displaying the exact spoken phrase, allowing the shopkeeper to repeat with a known alias or tap a hotkey.
+- (Post-v1 proposal): An inline 3-action card to map aliases or register new SKUs directly from the counter table is deferred to a future iteration.
 
 3.7 Audio and activity handling `[decided]`
 1. **Warm Audio Pipeline**:
@@ -339,33 +348,36 @@ Token generated atomically (`max+1` inside a transaction or a per-day counter) |
 `sessions.subtotal`: derive via view or trigger, or drop | Tap edits and voice edits must not desync it
 `session_items.spoken_quantity_label` (keep) | UI subtext "250g (1 paav)" or "100g = 1 packet"
 `items.canonical_name unique`, `item_aliases.alias_text unique` (keep) | Requires upsert/conflict handling in alias auto-learn (§3.9)
-`items.net_content numeric(10,3) null`, `items.net_content_unit text null check in ('g', 'ml')` | Pack-size conversion and integer multiple checking (Migration 02)
-Check constraint `chk_items_net_content` on `items` | Ensures `net_content` and `net_content_unit` are set together
+`items.net_content numeric(10,3) null`, `items.net_content_unit text null check in ('g', 'ml')` | Pack-size conversion (Deferred to Post-v1 Proposal)
+Check constraint `chk_items_net_content` on `items` | Ensures `net_content` and `net_content_unit` are set together (Post-v1)
 Resolver returns top-N (2–3) with similarity, not `LIMIT 1` | Ambiguity/margin check
-3.9 Resolver and alias-learning rules `[proposed]`
+3.9 Resolver and alias-learning rules `[Deferred to Post-v1 Proposal]`
 Threshold ≥ 0.3 is a starting value only; tune in the spike against real Hinglish transcripts ("atta" vs "aata" scores poorly on trigrams). Return top 2–3; if `top1 − top2 < margin`, return `ambiguous`.
 Use the `%` operator with `pg_trgm.similarity_threshold` if index use ever matters (irrelevant at ≤1000 aliases).
-Alias auto-learn from quick-map: upsert on `alias_text`. If the alias already maps to a different item, show a confirm ("'x' currently maps to Sugar. Remap?") rather than overwrite. Keep `created_at` and support undo of the last learned alias.
-3.10 Mid-bill price updates — RESOLVED `[decided]`
-Snapshot at add-time. `update_catalog_price` writes `items.current_price` and a `price_history` row; existing `session_items.unit_price_used` values are immutable. New lines use the new rate. Corrections to an existing line go through `edit_last_line_item` (voice, last row) or tap (any row), including `change_price`.
-This reverses `kirana-context.md` §4 ("apply immediately, including in-progress bills"). Context §4 and §10 must be updated to match (see Companion edits).
-3.11 Open items
+Alias auto-learn from quick-map is deferred to post-v1. In v1, unrecognized items surface an operator warning banner with the spoken phrase.
+3.10 Mid-bill price updates — IMPLEMENTED `[Phase 3 / Stage 4 & 13]`
+Catalog price update via `update_catalog_price` invokes the atomic RPC `update_item_catalog_price(p_item_id, p_new_price, p_session_id)`:
+1. Updates `items.current_price`.
+2. Appends an immutable audit record to `price_history`.
+3. Reprices non-override line items (`is_price_override = false`) in the current active session (`p_session_id`), recomputing `line_total` and updating `sessions.subtotal`.
+4. Preserves explicit negotiated per-line overrides (`is_price_override = true`) and leaves past closed bills unchanged.
+3.11 Bill retention policy — IMPLEMENTED `[Phase 5 / Stage 8]`
+Customer bills (`sessions`) and line items (`session_items`) are retained indefinitely in PostgreSQL. No automated 2-day rolling cleanup is run for v1. Data archiving/purging policies are deferred until formal accounting/khata requirements are established.
+3.12 Open items
 #	Item	Blocks
-1	Confirm `open_session` / `start_new_bill` tools and unit-mismatch reject behavior	Step 10
-2	Spoken vs. silent confirmation: resolved as silent + earcons; reconfirm at counter test	Step 15
-3	Hosting target and access gate	Step 7
-4	Gemini Live spike outcomes (§3.7)	Steps 7–10
-Companion edits (apply alongside this file)
-`kirana-context.md` §4: replace "Apply immediately, including to in-progress bills" with "Catalog price applies to lines added after the update; existing lines keep their add-time price (snapshot). Correct an earlier line via voice (last row) or tap." Remove the corresponding open question in §10.
-`kirana-context.md` §2.3 / §5: sessions are identified by an auto daily token (Asia/Kolkata), not a customer phone/number entered by the operator.
-`kirana-context.md` §7: update the tool list to §3.3 above.
-`README.md`: the function-schema pointer should reference `kirana-hld.md` §3; add the HTTPS/WSS and access-gate notes once decided.
+1	Confirm `open_session` / `start_new_bill` tools and unit-mismatch reject behavior	Step 10 (Resolved)
+2	Spoken vs. silent confirmation: resolved as silent + earcons	Step 15 (Resolved)
+3	Hosting target and access gate	Step 7 (Resolved)
+4	Gemini Live spike outcomes (§3.7)	Steps 7–10 (Resolved)
 
 ---
 
-## 4. Mid-Bill Price Updates & Alias Auto-Learn Rules
+## 4. Reconciled Mid-Bill Repricing & Post-V1 Proposals
 
-- **Mid-bill Price Updates**: Follow **immutable snapshot at add-time**. Once written to `session_items`, `unit_price_used` and `line_total` are locked. Updating catalog price affects only future additions.
-- **Alias Ingestion & Conflicts**:
-  - Mapping an unmapped item auto-inserts into `item_aliases` and shows a 5-second **"Undo Mapping"** toast.
-  - If the spoken alias is already mapped to another item, prompt for 1-tap confirmation before reassigning.
+- **Mid-bill Price Updates (Implemented in Phase 3)**:
+  - Catalog rate changes update non-override lines for that item in the currently active open/resumed bill, ensuring the customer is billed at the agreed new rate.
+  - Per-line negotiated overrides (`chini 70 me lagao`) are permanently locked to preserve the agreed deal.
+  - Past closed bills are strictly immutable.
+- **Post-V1 Proposals (Deferred per Phase 5 Operator Decision)**:
+  - **Alias Auto-Learning**: Mapping unmapped speech directly to SKUs from the UI is deferred to post-v1; v1 uses `AmbiguityBanner` candidate chips and manual catalog curation.
+  - **Automatic Pack-Size Conversion**: Automatic fraction-to-pack conversions (e.g. converting 1kg spoken weight to 1 packet of Tata Salt) are deferred to post-v1; v1 uses explicit variant groups.

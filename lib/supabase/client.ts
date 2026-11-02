@@ -1,7 +1,10 @@
 /**
  * Kirana Voice Billing — Browser Supabase Client
  * 
- * Used in client-side React components for Realtime subscriptions on sessions and session_items.
+ * Safety Boundary (Phase 1 / Option A):
+ * Billing tables (sessions, session_items, price_history) are strictly closed to anon access.
+ * Customer bill updates are received via the PIN-authenticated server WebSocket gateway.
+ * This client is reserved for public read-only catalog queries / autocomplete (items, item_aliases).
  */
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
