@@ -424,6 +424,10 @@ export default function KiranaBillingApp() {
   // Realtime subscriptions on billing tables are closed to protect customer privacy.
 
   const isPressingMic = useRef<boolean>(false);
+  // Tracks the in-flight recorder.start() so a release/cancel that lands while the mic
+  // is still warming up (slow getUserMedia on Android) is applied after start settles.
+  const micStartPromiseRef = useRef<Promise<boolean> | null>(null);
+  const micTurnIdRef = useRef<number>(0);
 
   // Audio Recording (Hold-to-Talk)
   const cancelRecording = useCallback(async () => {
@@ -439,6 +443,16 @@ export default function KiranaBillingApp() {
       if (recorderRef.current) {
         recorderRef.current.cancel();
       }
+      // If the recorder was still starting, cancel it once start completes
+      const pendingStart = micStartPromiseRef.current;
+      const cancelledTurnId = micTurnIdRef.current;
+      if (pendingStart) {
+        pendingStart.then(() => {
+          if (micTurnIdRef.current === cancelledTurnId && !isPressingMic.current) {
+            recorderRef.current?.cancel();
+          }
+        });
+      }
       setMicState('idle');
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: 'mic_cancel' }));
@@ -452,6 +466,12 @@ export default function KiranaBillingApp() {
   const startRecording = useCallback(async () => {
     if (isPressingMic.current || isDbOffline) return;
     isPressingMic.current = true;
+    micTurnIdRef.current += 1;
+
+    let resolveStart: (ok: boolean) => void = () => {};
+    micStartPromiseRef.current = new Promise<boolean>((resolve) => {
+      resolveStart = resolve;
+    });
 
     try {
       setAmbiguityState(null);
@@ -482,7 +502,9 @@ export default function KiranaBillingApp() {
         (interim) => setInterimTranscript(interim),
         selectedDeviceId || undefined
       );
+      resolveStart(true);
     } catch (err: any) {
+      resolveStart(false);
       console.error('[Mic] Failed to start audio recording:', err);
       isPressingMic.current = false;
       setMicState('idle');
@@ -530,6 +552,20 @@ export default function KiranaBillingApp() {
           wsRef.current.send(JSON.stringify({ type: 'mic_cancel' }));
         }
       }, 8000);
+
+      // Wait for a still-warming mic (Android) to finish starting before stopping it
+      if (micStartPromiseRef.current) {
+        const started = await micStartPromiseRef.current;
+        if (!started) {
+          // Start failed and already reported/cancelled the turn
+          finishTurnTelemetry();
+          if (processingWatchdogRef.current) {
+            clearTimeout(processingWatchdogRef.current);
+            processingWatchdogRef.current = null;
+          }
+          return;
+        }
+      }
 
       let telemetry = { audioMsSent: 0, prerollMs: 0 };
       // Stop recorder: captures 300ms tail, flushes worklet, awaits flush ack

@@ -1,8 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Mic, CheckCircle, PlusCircle, Send, Sparkles, Volume2, Radio, Check, ChevronDown, Settings2, AlertTriangle, RotateCcw, Undo2, Clock } from 'lucide-react';
 import { SessionContext } from '@/lib/tool-dispatcher';
 import { formatMicrophoneLabel } from '@/lib/audio/mic-labels';
 import { ManualItemAdd } from './ManualItemAdd';
+
+/** Presses shorter than this are treated as accidental taps and discarded. */
+const MIN_HOLD_MS = 300;
 
 interface BillingControlsProps {
   session: SessionContext | null;
@@ -55,6 +58,73 @@ export const BillingControls: React.FC<BillingControlsProps> = ({
 }) => {
   const [typedText, setTypedText] = useState('');
   const [isMicSelectorOpen, setIsMicSelectorOpen] = useState(false);
+  const [showHoldHint, setShowHoldHint] = useState(false);
+
+  // Pointer-based hold-to-talk state (refs so re-renders never drop the gesture)
+  const activePointerIdRef = useRef<number | null>(null);
+  const pressStartedAtRef = useRef<number>(0);
+  const holdHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (holdHintTimerRef.current) clearTimeout(holdHintTimerRef.current);
+  }, []);
+
+  const cancelOrStop = () => {
+    if (onCancelRecording) onCancelRecording();
+    else onStopRecording();
+  };
+
+  const endPress = (reason: 'release' | 'cancel') => {
+    if (activePointerIdRef.current === null) return;
+    activePointerIdRef.current = null;
+    if (reason === 'cancel') {
+      cancelOrStop();
+      return;
+    }
+    const heldMs = Date.now() - pressStartedAtRef.current;
+    if (heldMs < MIN_HOLD_MS) {
+      // Accidental tap: discard instead of sending a near-empty voice turn
+      cancelOrStop();
+      setShowHoldHint(true);
+      if (holdHintTimerRef.current) clearTimeout(holdHintTimerRef.current);
+      holdHintTimerRef.current = setTimeout(() => setShowHoldHint(false), 2500);
+      return;
+    }
+    onStopRecording();
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (isDbOffline) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (activePointerIdRef.current !== null) return; // ignore second finger
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+    activePointerIdRef.current = e.pointerId;
+    pressStartedAtRef.current = Date.now();
+    setShowHoldHint(false);
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try { navigator.vibrate(15); } catch {}
+    }
+    onStartRecording();
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerId !== activePointerIdRef.current) return;
+    endPress('release');
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerId !== activePointerIdRef.current) return;
+    endPress('cancel');
+  };
+
+  const handleLostPointerCapture = (e: React.PointerEvent<HTMLButtonElement>) => {
+    // Fires after pointerup too; endPress is a no-op if already ended
+    if (e.pointerId !== activePointerIdRef.current) return;
+    endPress('release');
+  };
 
   const handleTextSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -165,30 +235,19 @@ export const BillingControls: React.FC<BillingControlsProps> = ({
           <button
             type="button"
             disabled={isDbOffline}
-            onMouseDown={() => {
-              if (!isDbOffline) onStartRecording();
-            }}
-            onMouseUp={() => {
-              if (!isDbOffline) onStopRecording();
-            }}
-            onMouseLeave={() => {
-              if (onCancelRecording) onCancelRecording();
-              else onStopRecording();
-            }}
-            onTouchStart={(e) => {
-              e.preventDefault();
-              if (!isDbOffline) onStartRecording();
-            }}
-            onTouchEnd={(e) => {
-              e.preventDefault();
-              if (!isDbOffline) onStopRecording();
-            }}
-            onTouchCancel={(e) => {
-              e.preventDefault();
-              if (onCancelRecording) onCancelRecording();
-              else onStopRecording();
-            }}
+            onPointerDown={handlePointerDown}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerCancel}
+            onLostPointerCapture={handleLostPointerCapture}
             onContextMenu={(e) => e.preventDefault()}
+            onDragStart={(e) => e.preventDefault()}
+            style={{
+              touchAction: 'none',
+              WebkitTouchCallout: 'none',
+              WebkitUserSelect: 'none',
+              userSelect: 'none',
+              WebkitTapHighlightColor: 'transparent',
+            }}
             className={`w-full relative py-7 px-5 rounded-2xl font-bold flex flex-col items-center justify-center gap-3 transition-all duration-150 select-none ${
               isDbOffline
                 ? 'bg-slate-200 text-slate-500 cursor-not-allowed border border-slate-300'
@@ -244,6 +303,8 @@ export const BillingControls: React.FC<BillingControlsProps> = ({
                   ? 'Resume Supabase project to enable voice billing'
                   : micState === 'listening'
                   ? 'Speak grocery items in Hindi/Hinglish'
+                  : showHoldHint
+                  ? 'Keep holding while you speak / दबाकर रखें'
                   : 'Press and hold button or hold Spacebar'}
               </span>
             </div>
