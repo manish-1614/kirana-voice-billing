@@ -182,18 +182,59 @@ async function findAvailablePort(startPort: number, maxAttempts = 20): Promise<n
 const clientBridges = new Map<WebSocket, GeminiLiveBridge>();
 const clientSessions = new Map<WebSocket, string>();
 
+export interface BroadcastClientSocket {
+  readyState: number;
+  send(data: string): void;
+}
+
 /**
- * Broadcasts an event to all connected operator WebSockets (Option A Realtime Gateway).
- * If targetSessionId is provided, broadcasts only to clients viewing that session.
+ * Pure helper selecting target WebSocket clients for a broadcast.
+ * Filters open sockets in `sessions` matching `targetSessionId` (or all open sockets if omitted),
+ * and optionally includes `requestingSocket` without duplicating it.
  */
-export function broadcastToClients(payload: any, targetSessionId?: string) {
-  const json = JSON.stringify(payload);
-  for (const [clientWs] of clientBridges.entries()) {
-    if (clientWs.readyState === WebSocket.OPEN) {
-      if (!targetSessionId || clientSessions.get(clientWs) === targetSessionId) {
-        clientWs.send(json);
-      }
+export function selectBroadcastTargets<T extends BroadcastClientSocket>(
+  sessions: ReadonlyMap<T, string>,
+  options: {
+    targetSessionId?: string;
+    requestingSocket?: T;
+    openReadyState?: number;
+  } = {}
+): T[] {
+  const openState = options.openReadyState ?? WebSocket.OPEN;
+  const targets = new Set<T>();
+
+  for (const [clientWs, boundSessionId] of sessions.entries()) {
+    if (clientWs.readyState !== openState) continue;
+    if (!options.targetSessionId || boundSessionId === options.targetSessionId) {
+      targets.add(clientWs);
     }
+  }
+
+  if (options.requestingSocket && options.requestingSocket.readyState === openState) {
+    targets.add(options.requestingSocket);
+  }
+
+  return Array.from(targets);
+}
+
+/**
+ * Broadcasts an event to connected operator WebSockets tracked in clientSessions.
+ * If targetSessionId is provided, broadcasts only to clients viewing that session (plus requestingSocket if given).
+ */
+export function broadcastToClients(
+  payload: any,
+  targetSessionId?: string,
+  requestingSocket?: WebSocket,
+  sessionsMap: ReadonlyMap<WebSocket, string> = clientSessions
+) {
+  const json = JSON.stringify(payload);
+  const targets = selectBroadcastTargets(sessionsMap, {
+    targetSessionId,
+    requestingSocket,
+    openReadyState: WebSocket.OPEN,
+  });
+  for (const clientWs of targets) {
+    clientWs.send(json);
   }
 }
 
@@ -393,11 +434,15 @@ async function startServer() {
                 if (bridge) {
                   bridge.updateSessionContext(newContext);
                 }
-                broadcastToClients({
-                  type: 'session_updated',
-                  session: newContext,
-                  message: `New bill started (Token #${newContext.customerNumber})`,
-                });
+                broadcastToClients(
+                  {
+                    type: 'session_updated',
+                    session: newContext,
+                    message: `New bill started (Token #${newContext.customerNumber})`,
+                  },
+                  newContext.sessionId,
+                  ws
+                );
                 break;
               }
 
