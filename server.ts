@@ -21,6 +21,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { GeminiLiveBridge } from './lib/gemini-live-bridge';
 import {
   getOrCreateActiveSession,
+  getSessionById,
   createNewSession,
   confirmPendingCandidateItem,
   dispatchToolCall,
@@ -215,6 +216,63 @@ export function selectBroadcastTargets<T extends BroadcastClientSocket>(
   }
 
   return Array.from(targets);
+}
+
+export interface SwitchSessionDeps {
+  ws: BroadcastClientSocket;
+  requestedSessionId: unknown;
+  clientSessions: Map<WebSocket, string>;
+  bridge?: GeminiLiveBridge | null;
+  lookupSession?: (sessionId: string) => Promise<SessionContext | null>;
+  clearPending?: (sessionId: string) => void;
+  broadcast?: (payload: any, targetSessionId?: string, requestingSocket?: WebSocket) => void;
+}
+
+/**
+ * Handles a client `switch_session` request without creating or falling back to another bill.
+ * Replies with `error{code: 'SESSION_NOT_FOUND', sessionId}` and preserves the current binding if not found.
+ */
+export async function handleSwitchSession({
+  ws,
+  requestedSessionId,
+  clientSessions,
+  bridge = null,
+  lookupSession = (id) => getSessionById(id),
+  clearPending = clearPendingConfirmationsForSession,
+  broadcast = broadcastToClients,
+}: SwitchSessionDeps): Promise<SessionContext | null> {
+  const sessionId = typeof requestedSessionId === 'string' ? requestedSessionId.trim() : '';
+  const switched = sessionId ? await lookupSession(sessionId) : null;
+
+  if (!switched) {
+    ws.send(JSON.stringify({
+      type: 'error',
+      code: 'SESSION_NOT_FOUND',
+      sessionId: typeof requestedSessionId === 'string' ? requestedSessionId : undefined,
+      message: 'Selected bill was not found / चयनित बिल नहीं मिला',
+    }));
+    return null;
+  }
+
+  const oldSessionId = clientSessions.get(ws as WebSocket);
+  if (oldSessionId && oldSessionId !== switched.sessionId) {
+    clearPending(oldSessionId);
+  }
+
+  clientSessions.set(ws as WebSocket, switched.sessionId);
+  if (bridge) {
+    bridge.updateSessionContext(switched);
+  }
+  broadcast(
+    {
+      type: 'session_updated',
+      session: switched,
+      message: `Switched to Token #${switched.customerNumber}`,
+    },
+    switched.sessionId,
+    ws as WebSocket
+  );
+  return switched;
 }
 
 /**
@@ -448,20 +506,12 @@ async function startServer() {
 
               case 'switch_session': {
                 console.log(`[WS] Session switch requested: ${msg.sessionId}`);
-                const oldSessionId = clientSessions.get(ws);
-                if (oldSessionId && oldSessionId !== msg.sessionId) {
-                  clearPendingConfirmationsForSession(oldSessionId);
-                }
-                const switched = await getOrCreateActiveSession(msg.sessionId);
-                clientSessions.set(ws, switched.sessionId);
-                if (bridge) {
-                  bridge.updateSessionContext(switched);
-                }
-                broadcastToClients({
-                  type: 'session_updated',
-                  session: switched,
-                  message: `Switched to Token #${switched.customerNumber}`,
-                }, switched.sessionId);
+                await handleSwitchSession({
+                  ws,
+                  requestedSessionId: msg.sessionId,
+                  clientSessions,
+                  bridge,
+                });
                 break;
               }
 

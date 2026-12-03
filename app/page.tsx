@@ -29,6 +29,7 @@ export default function KiranaBillingApp() {
   const [pendingConfirmations, setPendingConfirmations] = useState<PendingConfirmationItem[]>([]);
   const [unknownItemModal, setUnknownItemModal] = useState<{ isOpen: boolean; itemName: string; quantityText: string; quantity?: number; unit?: string } | null>(null);
   const [catalogNotification, setCatalogNotification] = useState<{ message: string; timestamp: number } | null>(null);
+  const [sessionToast, setSessionToast] = useState<string | null>(null);
 
   // Auto-dismiss catalog notification after 5 seconds
   useEffect(() => {
@@ -38,6 +39,15 @@ export default function KiranaBillingApp() {
     }, 5000);
     return () => clearTimeout(timer);
   }, [catalogNotification]);
+
+  // Auto-dismiss session error toast after 5 seconds
+  useEffect(() => {
+    if (!sessionToast) return;
+    const timer = setTimeout(() => {
+      setSessionToast(null);
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [sessionToast]);
 
   // Microphone device selection state
   const [availableDevices, setAvailableDevices] = useState<MediaDeviceInfo[]>([]);
@@ -370,6 +380,11 @@ export default function KiranaBillingApp() {
               if (processingWatchdogRef.current) {
                 clearTimeout(processingWatchdogRef.current);
                 processingWatchdogRef.current = null;
+              }
+              if (msg.code === 'SESSION_NOT_FOUND') {
+                playEarcon('warning');
+                setSessionToast(msg.message || 'Bill not found / बिल नहीं मिला');
+                break;
               }
               if (msg.code === 'DB_CONNECTION_FAILED') {
                 setIsDbOffline(true);
@@ -935,6 +950,26 @@ export default function KiranaBillingApp() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Column: Live Bill Table (8 cols on lg) */}
           <div className="lg:col-span-8 space-y-4">
+            {/* Session Error Toast */}
+            {sessionToast && (
+              <div
+                role="alert"
+                className="fixed bottom-5 right-5 z-50 max-w-sm bg-rose-50 border-2 border-rose-500/80 rounded-2xl p-4 shadow-lg text-rose-900 flex items-start justify-between gap-3 animate-in fade-in slide-in-from-bottom-2 duration-200"
+              >
+                <div className="flex items-start gap-2.5 text-xs font-semibold leading-relaxed">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{sessionToast}</span>
+                </div>
+                <button
+                  onClick={() => setSessionToast(null)}
+                  className="p-1 rounded-lg text-rose-700/60 hover:text-rose-900 hover:bg-rose-100 transition-colors shrink-0"
+                  title="Dismiss"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             {/* Database Offline Notice */}
             {isDbOffline && (
               <div className="bg-amber-50 border-2 border-amber-500/80 rounded-2xl p-4 shadow-sm text-slate-800 space-y-1.5 animate-in fade-in">

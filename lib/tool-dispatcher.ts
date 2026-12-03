@@ -209,6 +209,51 @@ export const GEMINI_TOOL_DECLARATIONS = [
 ];
 
 /**
+ * Fetches an existing session by exact ID without falling back to creating a new session.
+ * Returns null if the session ID is empty or does not exist.
+ */
+export async function getSessionById(
+  sessionId: string,
+  supabaseClient?: any
+): Promise<SessionContext | null> {
+  if (!sessionId || typeof sessionId !== 'string' || sessionId.trim() === '') {
+    return null;
+  }
+
+  const supabase = supabaseClient !== undefined ? supabaseClient : getServerSupabase();
+
+  if (!supabase) {
+    const s = IN_MEMORY_SESSIONS.get(sessionId);
+    if (!s) return null;
+    return {
+      sessionId: s.sessionId,
+      customerNumber: s.customerNumber,
+      sessionDate: s.sessionDate,
+      status: s.status,
+      customerName: s.customerName || null,
+    };
+  }
+
+  const { data: session, error } = await supabase
+    .from('sessions')
+    .select('*')
+    .eq('id', sessionId)
+    .maybeSingle();
+
+  if (error || !session) {
+    return null;
+  }
+
+  return {
+    sessionId: session.id,
+    customerNumber: session.customer_number,
+    sessionDate: session.session_date,
+    status: session.status,
+    customerName: session.customer_name || null,
+  };
+}
+
+/**
  * Fetches the active open session or creates the first session of the day
  */
 export async function getOrCreateActiveSession(
