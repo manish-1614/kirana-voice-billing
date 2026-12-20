@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "id": "mem-1",
+      "canonical_name": "Chini",
+      "quantity": 2,
+      "unit": "kg",
+      "spoken_quantity_label": "2 kg",
+      "unit_price": 44,
+      "line_total": 88,
+      "is_price_override": false,
+      "variant_group_id": null,
+      "variant_group_name": null,
+      "available_variants": null
+    }
+  ]
+}

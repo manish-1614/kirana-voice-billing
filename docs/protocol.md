@@ -114,7 +114,7 @@ All endpoints need the `x-shop-pin` header except `GET /api/health`. Errors are 
 | Endpoint | Request | Success response |
 |---|---|---|
 | `GET /api/health` | — | `200 {status:"healthy", uptime, timestamp}` (no PIN) |
-| `GET /api/session-items?sessionId=` | `sessionId` required (400 if missing) | `{items:[{id, canonical_name, quantity, unit, spoken_quantity_label, unit_price, line_total, is_price_override, variant_group_id, variant_group_name, available_variants[]}]}` |
+| `GET /api/session-items?sessionId=` | `sessionId` required (400 if missing) | `{items:[...]}`. **Two shapes, see below.** |
 | `POST /api/session-items` | `{sessionId, itemName, quantityText}` | `{success:true, item}`. `422` for `unit_mismatch`, `400` for other add failures. |
 | `PATCH /api/session-items` | `{id, quantityText?, priceOverride?, itemId?}` | `{item}`. `403` on a finalized bill, `404` unknown line/variant, `400` bad quantity. |
 | `DELETE /api/session-items?id=` | `id` required | `{success:true, id}`. `403` on a finalized bill. |
@@ -123,6 +123,22 @@ All endpoints need the `x-shop-pin` header except `GET /api/health`. Errors are 
 | `GET /api/catalog/suggestions?q=` | `q` | `{suggestions:[...]}` (max 5; empty list when `q` is empty) |
 | `POST /api/catalog/register-and-add` | `{sessionId, canonicalName, aliasText?, sellingMode?, unitType?, price, quantity, spokenQuantityLabel?, category?}` | Dispatcher result. `400` on a missing field or failure. |
 | `POST /api/catalog/merge` | `{sourceId, targetId, sessionId?}` | Dispatcher result. `400` for a missing id or merging an item into itself. **Web-only; Android does not call it.** |
+
+### 4.1 `GET /api/session-items` line shapes
+
+The line shape depends on whether the server has Supabase configured. Clients must accept both (samples: [`contracts/rest/v1/session-items.db.json`](../contracts/rest/v1/session-items.db.json) and [`session-items.memory.json`](../contracts/rest/v1/session-items.memory.json)).
+
+| Field | Database (production) | In-memory (no Supabase) |
+|---|---|---|
+| line id | `id` | `id` |
+| item name | `items.canonical_name` | `canonical_name` |
+| unit price | `unit_price_used` | `unit_price` |
+| quantity, unit, label | `quantity`, `unit`, `spoken_quantity_label` | same |
+| total, override flag | `line_total`, `is_price_override` | same |
+| variant info | `items.variant_group_id`, `items.variant_group_name`, `items.available_variants[]` | top-level `variant_group_id`, `variant_group_name`, `available_variants[]` |
+| extra | `session_id`, `item_id`, `created_at`, `items.{id, unit_type, current_price}` | — |
+
+Numeric columns may arrive as JSON numbers or numeric strings; parse leniently.
 
 After any mutation, the server broadcasts `bill_items_changed` / `session_updated` over the WebSocket, so other clients refresh.
 
