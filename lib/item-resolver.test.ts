@@ -2,7 +2,7 @@
  * Unit tests for Tiered Item Resolver
  */
 
-import { resolveItem, trigramSimilarity, normalizeHinglish } from './item-resolver';
+import { resolveItem, trigramSimilarity, normalizeHinglish, normalizeResolverRows } from './item-resolver';
 
 function assert(condition: boolean, msg: string) {
   if (!condition) {
@@ -108,6 +108,31 @@ export async function runResolverTests() {
   assert(mockRpcCalled === true, 'Mock Supabase RPC must be called when client is injected');
   assert(mockRes.status === 'ok' && mockRes.item?.canonical_name === 'Mock Rice', 'Mock item resolved from injected client');
   console.log('✅ Passed: Dependency injection with mock Supabase client operates deterministically.');
+
+  // 11. DB-shaped RPC rows use `item_id` (A7): resolved item and ambiguous candidates must expose `id`
+  const dbRows = (rows: any[]) => ({
+    from: () => ({ select: () => ({ ilike: () => ({ maybeSingle: async () => ({ data: null }) }) }) }),
+    rpc: async () => ({ data: rows, error: null }),
+  });
+  const dbShapedOk = await resolveItem('db shaped chawal', {
+    supabaseClient: dbRows([
+      { item_id: 'db-sku-1', canonical_name: 'DB Rice', unit_type: 'kg', current_price: 55, matched_alias: 'db shaped chawal', similarity: 1.0, is_exact: true },
+    ]),
+  });
+  assert(dbShapedOk.status === 'ok' && dbShapedOk.item?.id === 'db-sku-1', `item_id must map to id, got ${dbShapedOk.item?.id}`);
+
+  const dbShapedAmbiguous = await resolveItem('db shaped dal', {
+    supabaseClient: dbRows([
+      { item_id: 'db-dal-1', canonical_name: 'DB Dal A', unit_type: 'kg', current_price: 100, matched_alias: 'db dal a', similarity: 0.80, is_exact: false },
+      { item_id: 'db-dal-2', canonical_name: 'DB Dal B', unit_type: 'kg', current_price: 110, matched_alias: 'db dal b', similarity: 0.78, is_exact: false },
+    ]),
+  });
+  assert(dbShapedAmbiguous.status === 'ambiguous', `Expected ambiguous, got ${dbShapedAmbiguous.status}`);
+  const candIds = (dbShapedAmbiguous.candidates || []).map((c) => c.id);
+  assert(candIds.length === 2 && candIds.every((id) => typeof id === 'string' && id.startsWith('db-dal-')), `Ambiguous candidates must carry ids, got ${JSON.stringify(candIds)}`);
+  const alreadyId = normalizeResolverRows([{ id: 'x', item_id: 'y' }]);
+  assert(alreadyId[0].id === 'x', 'existing id must not be overwritten by item_id');
+  console.log('✅ Passed: RPC rows with item_id are normalised to id (single and ambiguous candidates).');
 
   console.log('✅ All Item Resolver Tests Passed Successfully!');
 }

@@ -2,7 +2,7 @@
  * Unit Tests for Deterministic Price Parser
  */
 
-import { parsePricePhrase } from './price-parser';
+import { parsePricePhrase, coercePriceOverride } from './price-parser';
 
 function assert(condition: boolean, msg: string) {
   if (!condition) {
@@ -84,6 +84,18 @@ export function runPriceParserTests() {
     assert(res.valid === false, `Expected input ${JSON.stringify(inv)} to be rejected`);
   }
   console.log('✅ Passed: Invalid and unsupported price inputs safely rejected without guessing.');
+
+  // 6. coercePriceOverride: string-typed tool arg survives as a number (A8)
+  assert(coercePriceOverride('70') === 70, 'string "70" -> 70');
+  assert(coercePriceOverride('rate 35') === 35, 'string "rate 35" -> 35');
+  assert(coercePriceOverride('nabbe') === 90, 'string "nabbe" -> 90');
+  assert(coercePriceOverride(48) === 48, 'number passes through');
+  assert(coercePriceOverride(undefined) === undefined, 'undefined stays undefined');
+  assert(coercePriceOverride('') === undefined, 'empty -> undefined');
+  assert(coercePriceOverride('kuch bhi') === undefined, 'garbage -> undefined');
+  assert(coercePriceOverride(-5) === undefined, 'negative -> undefined');
+  assert(coercePriceOverride({} as any) === undefined, 'object -> undefined');
+  console.log('✅ Passed: coercePriceOverride converts string/number overrides and drops invalid input.');
 
   console.log('\n🎉 ALL PRICE PARSER TESTS PASSED SUCCESSFULLY!\n');
 }

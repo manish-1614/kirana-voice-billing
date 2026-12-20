@@ -4,6 +4,7 @@
 
 import { EventEmitter } from 'events';
 import { GeminiLiveBridge } from './gemini-live-bridge';
+import { getPendingConfirmation } from './pending-item-confirmations';
 import {
   SessionContext,
   resetInMemoryStore,
@@ -606,7 +607,25 @@ export async function runBridgeTests() {
   t19.bridge.destroy();
   console.log('✅ Test 19 Passed: registersUradDalViaVoiceCommandDuringActiveBill: "urad dal ko add karo - 120 rupya kilo" formats detected speech, registers to catalog, and notifies client.');
 
-  console.log('\n🎉 ALL 19 GEMINI LIVE BRIDGE TESTS PASSED SUCCESSFULLY!');
+  // Test 20 (A8): a spoken string price_override is kept on the pending ambiguity record
+  console.log('Testing Test 20: string price_override survives ambiguity hold...');
+  const t20 = createTestBridge('session-t20');
+  t20.geminiWs.simulateIncoming({
+    toolCall: {
+      functionCalls: [
+        { id: 'call_ambig_20', name: 'add_line_item', args: { item_name: 'namak', quantity_text: 'half kg', price_override: '70' } },
+      ],
+    },
+  });
+  await (t20.bridge as any).toolExecutionQueue;
+  const t20Conf = t20.clientWs.sentMessages.map((m) => JSON.parse(m)).find((m) => m.type === 'item_confirmation_required');
+  assert(Boolean(t20Conf), 'item_confirmation_required must be emitted');
+  const t20Pending = getPendingConfirmation(t20Conf.pendingId, 'session-t20');
+  assert(t20Pending?.price_override === 70, `Pending record must keep price_override 70, got ${t20Pending?.price_override}`);
+  t20.bridge.destroy();
+  console.log('✅ Test 20 Passed: spoken string price override preserved for confirmation.');
+
+  console.log('\n🎉 ALL 20 GEMINI LIVE BRIDGE TESTS PASSED SUCCESSFULLY!');
 }
 
 // Direct execution support

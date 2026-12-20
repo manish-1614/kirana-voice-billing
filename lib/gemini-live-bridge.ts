@@ -26,6 +26,7 @@ import {
 import { planToolCallBatch, PlannedToolCall } from './tool-call-batch';
 import { registerPendingConfirmation } from './pending-item-confirmations';
 import { normalizeHinglish } from './item-resolver';
+import { coercePriceOverride } from './price-parser';
 
 export interface GeminiBridgeOptions {
   apiKey: string;
@@ -678,7 +679,7 @@ export class GeminiLiveBridge {
           quantity_text: call.args?.quantity_text || '',
           parsedQuantity: res.data?.quantity || 1,
           unit_type: candidates[0]?.unit_type || 'piece',
-          price_override: typeof call.args?.price_override === 'number' ? call.args.price_override : undefined,
+          price_override: coercePriceOverride(call.args?.price_override),
           candidates,
         });
 

@@ -46,6 +46,18 @@ export interface ResolveResult {
 }
 
 /**
+ * Normalises rows returned by the `resolve_item_by_alias` RPC. The SQL function returns the SKU
+ * primary key as `item_id`, while every consumer (bridge pending store, confirmation flow, clients)
+ * reads `id`. Mapping it here, at the source, keeps ambiguous candidates addressable (A7).
+ */
+export function normalizeResolverRows(rows: any[]): ResolvedItem[] {
+  return rows.map((row) => ({
+    ...row,
+    id: row.id ?? row.item_id,
+  })) as ResolvedItem[];
+}
+
+/**
  * Phonetically normalizes Hinglish variations (e.g. "cheeni" -> "chini", "aata" -> "atta")
  */
 export function normalizeHinglish(text: string): string {
@@ -262,7 +274,7 @@ export async function resolveItem(
       });
 
       if (!error && Array.isArray(data) && data.length > 0) {
-        const evalRes = evaluateCandidates(data as ResolvedItem[], cleanQuery, 'database');
+        const evalRes = evaluateCandidates(normalizeResolverRows(data), cleanQuery, 'database');
         if (evalRes.status === 'ok' && evalRes.item) {
           evalRes.item = attachVariantInfo(evalRes.item);
         }

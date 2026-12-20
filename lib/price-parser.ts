@@ -218,3 +218,15 @@ function parseEnglishNumber(text: string): number | null {
 
   return null;
 }
+
+/**
+ * Coerces a tool-call `price_override` (declared as a STRING in the Gemini tool schema, but
+ * possibly a number) into a verified positive number, or undefined if absent/invalid.
+ * Used when an ambiguous line is parked in the pending store so a spoken override
+ * ("70", "nabbe", "rate 35") survives until the operator confirms the candidate (A8).
+ */
+export function coercePriceOverride(raw: unknown): number | undefined {
+  if (typeof raw !== 'string' && typeof raw !== 'number') return undefined;
+  const parsed = parsePricePhrase(raw);
+  return parsed.valid ? parsed.price : undefined;
+}

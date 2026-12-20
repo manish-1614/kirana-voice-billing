@@ -1,5 +1,5 @@
 import assert from 'assert';
-import { planToolCallBatch, RawToolCall } from './tool-call-batch';
+import { planToolCallBatch, classifyToolCall, RawToolCall } from './tool-call-batch';
 
 console.log('--- Running Tool Call Batch Planner Test Suite ---\n');
 
@@ -94,6 +94,32 @@ function runTests() {
   assert(plan4c.incompatibleReason?.includes('Multiple session lifecycle actions'), 'Reason should cite multiple lifecycle actions');
 
   console.log('✅ reportsUnsupportedMixedControlBatch: Unsafe mixed control batches detected and rejected cleanly.\n');
+
+  // Test 5 (A9): finalize_bill / reopen_bill are control mutations and participate in the guards
+  assert.strictEqual(classifyToolCall('finalize_bill'), 'control_mutation');
+  assert.strictEqual(classifyToolCall('reopen_bill'), 'control_mutation');
+
+  const planFinalizeFirst = planToolCallBatch([
+    { id: 'fin-1', name: 'finalize_bill', args: {} },
+    { id: 'add-9', name: 'add_line_item', args: { item_name: 'sugar' } },
+  ]);
+  assert(!planFinalizeFirst.isValid, 'finalize_bill before add_line_item must be rejected');
+  assert(planFinalizeFirst.incompatibleReason?.includes('finalize_bill'), 'Reason should cite finalize_bill');
+
+  const planFinalizeLast = planToolCallBatch([
+    { id: 'add-10', name: 'add_line_item', args: { item_name: 'sugar' } },
+    { id: 'fin-2', name: 'finalize_bill', args: {} },
+  ]);
+  assert(planFinalizeLast.isValid, 'add then finalize is a valid burst');
+  assert.strictEqual(planFinalizeLast.plannedCalls[0].id, 'add-10');
+  assert.strictEqual(planFinalizeLast.plannedCalls[1].id, 'fin-2');
+
+  const planMixedLifecycle = planToolCallBatch([
+    { id: 'fin-3', name: 'finalize_bill', args: {} },
+    { id: 'reo-1', name: 'reopen_bill', args: { token_number: 4 } },
+  ]);
+  assert(!planMixedLifecycle.isValid, 'finalize_bill + reopen_bill in one utterance must be rejected');
+  console.log('✅ finalize_bill / reopen_bill classified as control_mutation and covered by mixed-batch guards (A9).\n');
   console.log('🎉 ALL BATCH PLANNER TESTS PASSED!\n');
 }
 

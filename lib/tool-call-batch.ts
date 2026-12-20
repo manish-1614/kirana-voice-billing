@@ -46,6 +46,8 @@ export function classifyToolCall(name: string): ToolCallCategory {
 
     case 'edit_last_line_item':
     case 'close_bill':
+    case 'finalize_bill':
+    case 'reopen_bill':
     case 'start_new_bill':
     case 'open_session':
       return 'control_mutation';
@@ -80,7 +82,7 @@ export function planToolCallBatch(calls: RawToolCall[]): ToolCallBatchPlan {
   // Detect unsafe mixed control batches:
   // 1. Session lifecyle controls (close_bill, start_new_bill, open_session)
   const sessionControls = annotated.filter((c) =>
-    ['close_bill', 'start_new_bill', 'open_session'].includes(c.name)
+    ['close_bill', 'finalize_bill', 'reopen_bill', 'start_new_bill', 'open_session'].includes(c.name)
   );
   const billAdds = annotated.filter((c) => c.category === 'bill_addition');
   const catalogMutations = annotated.filter((c) => c.category === 'catalog_mutation');
@@ -100,10 +102,10 @@ export function planToolCallBatch(calls: RawToolCall[]): ToolCallBatchPlan {
 
     // If close_bill was spoken before add_line_item in original order,
     // closing the bill would invalidate subsequent additions.
-    if (sessionControl.name === 'close_bill' && billAdds.some((a) => a.originalIndex > sessionControl.originalIndex)) {
+    if ((sessionControl.name === 'close_bill' || sessionControl.name === 'finalize_bill') && billAdds.some((a) => a.originalIndex > sessionControl.originalIndex)) {
       return {
         isValid: false,
-        incompatibleReason: `Incompatible mixed control batch: "close_bill" preceded bill additions ("add_line_item"). Cannot add items to a closed bill in the same utterance.`,
+        incompatibleReason: `Incompatible mixed control batch: "${sessionControl.name}" preceded bill additions ("add_line_item"). Cannot add items to a closed bill in the same utterance.`,
         plannedCalls: annotated,
         originalCalls: calls,
       };
