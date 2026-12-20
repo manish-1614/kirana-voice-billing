@@ -3,6 +3,17 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Release base URL = the Cloud Run HTTPS URL, passed with -PKIRANA_BASE_URL=... or set in
+// %USERPROFILE%\.gradle\gradle.properties. Never put secrets here (the PIN is typed on the device).
+val releaseBaseUrl = providers.gradleProperty("KIRANA_BASE_URL").orElse("https://REPLACE-ME.invalid").get()
+// Debug talks to `pnpm dev` through `adb reverse tcp:3000 tcp:3000`.
+val debugBaseUrl = providers.gradleProperty("KIRANA_DEBUG_BASE_URL").orElse("http://127.0.0.1:3000").get()
+val kiranaVersionCode = providers.gradleProperty("KIRANA_VERSION_CODE").get().toInt()
+
+if (releaseBaseUrl.contains("REPLACE-ME")) {
+    logger.warn("KIRANA_BASE_URL is not set: release builds will point at a placeholder host.")
+}
+
 android {
     namespace = "com.example.kiranavoicebilling"
     compileSdk {
@@ -13,29 +24,40 @@ android {
         applicationId = "com.example.kiranavoicebilling"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = kiranaVersionCode
+        versionName = "0.1.0"   // 0.<phase>.0
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders["appLabel"] = "Kirana"
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "Kirana (dev)"
+            buildConfigField("String", "BASE_URL", "\"$debugBaseUrl\"")
+        }
         release {
             optimization {
-                enable = false
+                enable = true
             }
+            buildConfigField("String", "BASE_URL", "\"$releaseBaseUrl\"")
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
 dependencies {
+    implementation(project(":core:domain"))
+    implementation(project(":core:data"))
+    implementation(project(":core:audio"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
