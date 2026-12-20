@@ -28,3 +28,11 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
 }
+
+// Shared TS<->Kotlin fixtures live at <repo>/contracts (docs/protocol.md).
+val contractsDir = rootProject.projectDir.parentFile.resolve("contracts")
+
+tasks.withType<Test>().configureEach {
+    systemProperty("contracts.dir", contractsDir.absolutePath)
+    inputs.dir(contractsDir)
+}
