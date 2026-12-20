@@ -18,11 +18,11 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | P0.1 | [H-lite] Commit pending PTT fix; add `android/` to `.dockerignore` | — | done | `48fcbfa`, `df2f416` | |
 | P0.2 | Broadcast targeting (`broadcastToClients` over `clientSessions`; targeted `start_new_bill`) | P0.1 | done | `edc8ddc` | |
 | P0.3 | `switch_session` → `SESSION_NOT_FOUND` for an unknown id | P0.2 | done | `ca08a30` | |
-| P0.4 | WS auth: `x-shop-pin` header, constant-time compare, rate limit | P0.2 | todo | | |
-| P0.5 | Dispatcher/bridge fixes: `item_id`→`id`, string `price_override`, batch classify | P0.1 | todo | | batchable with P0.4 |
-| P0.6 | Migration `10_security_fixes.sql` (disposable DB only) | P0.1 | todo | | live apply in P6.2 |
-| P0.7 | `docs/protocol.md` + `contracts/ws/v1` + `connection_ack` version fields | P0.3 | todo | | |
-| P1.0 | [H] Android Studio skeleton in `android/`; choose `applicationId` | — | todo | | one-way door |
+| P0.4 | WS auth: `x-shop-pin` header, constant-time compare, rate limit | P0.2 | done | `a002200` | |
+| P0.5 | Dispatcher/bridge fixes: `item_id`→`id`, string `price_override`, batch classify | P0.1 | done | `64554b1` | |
+| P0.6 | Migration `10_security_fixes.sql` (disposable DB only) | P0.1 | done | `9b57e83` | not executed (no disposable DB configured); live apply in P6.2 |
+| P0.7 | `docs/protocol.md` + `contracts/ws/v1` + `connection_ack` version fields | P0.3 | done | `cff25f0` | |
+| P1.0 | [H] Android Studio skeleton in `android/`; choose `applicationId` | — | done | `292acc3` | owner kept `com.example.kiranavoicebilling` |
 | P1.1 | Modules, version catalog, build types, network security configs | P1.0 | todo | | |
 | P1.2 | Protocol DTOs + fixture decode tests | P1.1, P0.7 | todo | | |
 | P1.3 | `VoiceSocket` with a single ordered outgoing channel | P1.2 | todo | | |
@@ -67,7 +67,7 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | 2026-12-03 | Distribution | Sideloaded signed release APK |
 | 2026-12-03 | Form factor | Phone and tablet (adaptive layout) |
 | 2026-12-03 | Offline token display | Provisional `O-n`, then `#N (was O-n)` |
-| | `applicationId` | *(P1.0)* |
+| 2026-12-20 | `applicationId` | `com.example.kiranavoicebilling` (owner accepted the template value; one-way door acknowledged) |
 | | Release keystore created and backed up | *(P1.7)* |
 | | Gemini key use approved for local testing | *(P1.6)* |
 | | Offline sync pricing exception approved | *(P5.0)* |
@@ -82,6 +82,19 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 
 *(none)*
 
+### Template vs plan deviations (logged, not blockers)
+
+The Android Studio template differs from IMPLEMENTATION_PLAN §5.3. Per the version rule, template versions are kept; P1.1 aligns the settings that are not versions:
+
+| Setting | Template | Plan | Action |
+|---|---|---|---|
+| AGP / Kotlin / Gradle / Compose BOM | 9.4.1 / 2.2.10 / 9.6.0 / 2026.02.01 | "as generated" | keep |
+| compileSdk / targetSdk | 37 | 36 | keep 37 (SDK 37 is installed; owner can lower) |
+| `allowBackup` | true | false | set false in P1.1 |
+| Java source/target | 11 | 17 (`jvmToolchain(17)`) | set in P1.1 |
+| Release `optimization` | disabled | minify + shrink on | set in P1.1 |
+| Gradle daemon toolchain | 25 (`gradle-daemon-jvm.properties`) | JDK 17 | keep; builds pass |
+
 ## Session log
 
 Newest entries go first. Each entry lists:
@@ -91,6 +104,22 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-20 — P1.0 (commit), P0.4, P0.5, P0.7, P0.6
+- Changed:
+  - P1.0 (`292acc3`): committed the owner's Android Studio skeleton; added `.idea/`, `.kotlin/`, `*.jks`, `*.keystore` to `android/.gitignore`. Docs/handoff + GEMINI.md Android section committed separately (`dafb1e2`).
+  - P0.4 (`a002200`): new `lib/ws-auth.ts` (SHA-256 + `timingSafeEqual`, `x-shop-pin` header with `?pin=` fallback, 10 failures / 5 min / client then 429 + `Retry-After`), applied to REST `/api/*` and the WS upgrade in `server.ts`; `lib/testing/ws-auth.test.ts`, `test:ws-auth`. Client key = rightmost `x-forwarded-for` entry (Cloud Run appends it), else socket address. Assumption to confirm on the first deploy.
+  - P0.5 (`64554b1`): `normalizeResolverRows` maps RPC `item_id`→`id` at the resolver (A7); `coercePriceOverride` parses a string `price_override` for the pending store (A8); `finalize_bill`/`reopen_bill` classified `control_mutation` and added to the mixed-batch guards (A9). Tests added to item-resolver, price-parser, tool-call-batch, gemini-live-bridge (Test 20). No `tool-dispatcher.test.ts` case: the dispatcher change is covered through the resolver source fix.
+  - P0.7 (`cff25f0`): `docs/protocol.md`, `contracts/ws/v1/{client,server}/*.json` (11 + 12 fixtures), `lib/protocol.ts` (version constants, `buildConnectionAck`), `connection_ack` now carries `protocolVersion:1`, `serverVersion`, `minAndroidVersionCode:0`; `lib/testing/protocol-contract.test.ts` runs the real bridge and handlers against the fixtures.
+  - P0.6 (`9b57e83`): `supabase/migrations/10_security_fixes.sql` (revoke `register_catalog_item_and_add_line` from public/anon/authenticated; `resolve_item_by_alias` filters `is_active`).
+- Ran:
+  - Safety: reading `.env.local` was blocked by the permission rules, so it was not read. All test runs used blanked `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, `DISPOSABLE_TEST_DB_*` (dotenv does not override variables that are already set). Only grep over the code confirmed Supabase is reached only through those variables.
+  - `.\gradlew.bat test assembleDebug` on the skeleton: BUILD SUCCESSFUL in 41s.
+  - `pnpm test:all` after P0.4, P0.5, P0.7: exit code 0 each time (22 suites after P0.7, including the new `ws-auth` and `protocol-contract`).
+  - `pnpm exec tsc --noEmit`: only the pre-existing strictness errors in older test files (e.g. `item-resolver.test.ts:108`); none in new or modified source files.
+  - P0.6: not executed against any database (no `DISPOSABLE_TEST_DB_URL`).
+- Open checkpoints: none
+- Next: P1.1 (modules, version catalog, build types, network security configs)
 
 ### 2026-12-03 — P0.1, P0.2, P0.3
 - Changed:
