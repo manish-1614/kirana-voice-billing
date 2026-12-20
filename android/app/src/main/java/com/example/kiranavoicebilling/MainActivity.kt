@@ -67,15 +67,17 @@ class MainActivity : ComponentActivity() {
                             state = voiceState,
                             lines = lines,
                             loadError = loadError,
-                            onPress = {
+                            onPress = { pointerId ->
                                 if (!hasMicPermission()) {
                                     micPermission.launch(Manifest.permission.RECORD_AUDIO)
                                     false
                                 } else {
-                                    viewModel.press()
+                                    viewModel.press(pointerId)
                                 }
                             },
                             onRelease = viewModel::release,
+                            onPointerCancel = viewModel::pointerCancelled,
+                            onNoticeShown = viewModel::clearNotice,
                             onRetry = viewModel::retry,
                             modifier = Modifier.padding(innerPadding),
                         )

@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 
 class MainViewModel(private val container: AppContainer) : ViewModel() {
 
-    val voice = VoiceController(container.okHttp, viewModelScope, container.clientInfo)
+    val voice = VoiceController(container.okHttp, viewModelScope, container.clientInfo, container.feedback)
 
     /** Null until DataStore has been read once. */
     val settings: StateFlow<Settings?> =
@@ -88,8 +88,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         if (granted && foreground) voice.startMic()
     }
 
-    fun press(): Boolean = voice.press()
-    fun release() = voice.release()
+    fun press(pointerId: Int): Boolean = voice.press(pointerId)
+    fun release(pointerId: Int) = voice.release(pointerId)
+    fun pointerCancelled(pointerId: Int) = voice.pointerCancelled(pointerId)
+    fun clearNotice() = voice.clearNotice()
 
     fun retry() {
         viewModelScope.launch { connectIfReady() }
