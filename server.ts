@@ -31,11 +31,14 @@ import {
   dismissPendingConfirmation,
   clearPendingConfirmationsForSession,
 } from './lib/pending-item-confirmations';
+import { AuthRateLimiter, authorize, extractPin, getClientKey } from './lib/ws-auth';
 
 const isProduction = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
 const dev = !isProduction;
 const expectedPin = process.env.SHOP_PIN || '1234';
 const geminiApiKey = process.env.GEMINI_API_KEY || '';
+// 10 failed PIN attempts per 5 minutes per client, shared by REST and WebSocket (A4)
+const authLimiter = new AuthRateLimiter();
 
 /**
  * Validates critical environment variables.
@@ -336,11 +339,21 @@ async function startServer() {
 
     // PIN check for REST API routes (/api/*), strictly exempting ONLY /api/health
     if (pathname.startsWith('/api/') && pathname !== '/api/health') {
-      const pinHeader = req.headers['x-shop-pin'];
-      if (expectedPin && pinHeader !== expectedPin) {
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Unauthorized: Invalid Shop PIN' }));
-        console.warn(`[API] 401 Unauthorized on ${req.method} ${pathname} (${Date.now() - startTime}ms)`);
+      const decision = authorize(
+        authLimiter,
+        getClientKey(req.headers, req.socket.remoteAddress),
+        extractPin(req.headers),
+        expectedPin
+      );
+      if (decision !== 'ok') {
+        const status = decision === 'rate_limited' ? 429 : 401;
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (status === 429) headers['Retry-After'] = '300';
+        res.writeHead(status, headers);
+        res.end(JSON.stringify({
+          error: status === 429 ? 'Too many failed attempts. Try again later.' : 'Unauthorized: Invalid Shop PIN',
+        }));
+        console.warn(`[API] ${status} on ${req.method} ${pathname} (${Date.now() - startTime}ms)`);
         return;
       }
     }
@@ -371,10 +384,19 @@ async function startServer() {
     const { pathname, query } = parse(request.url || '', true);
 
     if (pathname === '/ws/live') {
-      const pin = query.pin;
-      // Validate PIN to protect against unauthorized public usage
-      if (expectedPin && pin !== expectedPin) {
-        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+      // Validate PIN (x-shop-pin header for native clients, ?pin= for the browser)
+      const decision = authorize(
+        authLimiter,
+        getClientKey(request.headers, request.socket.remoteAddress),
+        extractPin(request.headers, query),
+        expectedPin
+      );
+      if (decision !== 'ok') {
+        if (decision === 'rate_limited') {
+          socket.write('HTTP/1.1 429 Too Many Requests\r\nRetry-After: 300\r\n\r\n');
+        } else {
+          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        }
         socket.destroy();
         return;
       }
