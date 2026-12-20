@@ -1,0 +1,11 @@
+{
+  "type": "session_updated",
+  "session": {
+    "sessionId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    "customerNumber": 17,
+    "sessionDate": "2026-12-20",
+    "status": "open",
+    "customerName": null
+  },
+  "message": "Switched to Token #17"
+}

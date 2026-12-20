@@ -28,8 +28,9 @@
     "test:ws-broadcast": "tsx lib/testing/ws-broadcast.test.ts",
     "test:ws-switch": "tsx lib/testing/ws-switch-session.test.ts",
     "test:ws-auth": "tsx lib/testing/ws-auth.test.ts",
+    "test:protocol": "tsx lib/testing/protocol-contract.test.ts",
     "test:integration": "tsx scripts/test-server-integration.ts",
-    "test:all": "tsx lib/quantity-parser.test.ts && tsx lib/price-parser.test.ts && tsx lib/billing/pricing.test.ts && tsx lib/billing/lifecycle.test.ts && tsx lib/item-resolver.test.ts && tsx lib/tool-dispatcher.test.ts && tsx lib/catalog-merge.test.ts && tsx lib/tool-call-batch.test.ts && tsx lib/pending-item-confirmations.test.ts && tsx lib/item-confirmation.test.ts && tsx lib/audio/recorder.test.ts && tsx lib/gemini-live-bridge.test.ts && tsx lib/testing/disposable-db-gate.test.ts && tsx lib/audio/mic-labels.test.ts && tsx app/api/catalog/suggestions/route.test.ts && tsx app/api/sessions/route.test.ts && tsx lib/testing/counter-ergonomics.test.ts && tsx lib/testing/health-route.test.ts && tsx lib/testing/ws-broadcast.test.ts && tsx lib/testing/ws-switch-session.test.ts && tsx lib/testing/ws-auth.test.ts",
+    "test:all": "tsx lib/quantity-parser.test.ts && tsx lib/price-parser.test.ts && tsx lib/billing/pricing.test.ts && tsx lib/billing/lifecycle.test.ts && tsx lib/item-resolver.test.ts && tsx lib/tool-dispatcher.test.ts && tsx lib/catalog-merge.test.ts && tsx lib/tool-call-batch.test.ts && tsx lib/pending-item-confirmations.test.ts && tsx lib/item-confirmation.test.ts && tsx lib/audio/recorder.test.ts && tsx lib/gemini-live-bridge.test.ts && tsx lib/testing/disposable-db-gate.test.ts && tsx lib/audio/mic-labels.test.ts && tsx app/api/catalog/suggestions/route.test.ts && tsx app/api/sessions/route.test.ts && tsx lib/testing/counter-ergonomics.test.ts && tsx lib/testing/health-route.test.ts && tsx lib/testing/ws-broadcast.test.ts && tsx lib/testing/ws-switch-session.test.ts && tsx lib/testing/ws-auth.test.ts && tsx lib/testing/protocol-contract.test.ts",
     "spike:gemini": "tsx scripts/gemini-live-spike.ts",
     "lint": "next lint"
   },

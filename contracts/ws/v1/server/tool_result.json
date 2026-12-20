@@ -1,0 +1,35 @@
+{
+  "type": "tool_result",
+  "tool": "add_line_item",
+  "status": "ok",
+  "earcon": "chime",
+  "message": "Added Chini 2 kg",
+  "data": {
+    "canonical_name": "Chini",
+    "quantity": 2,
+    "unit": "kg",
+    "line_total": 88,
+    "line_item_id": "0e2f1c7a-0000-4000-8000-000000000002"
+  },
+  "detectedSpeech": "\"chini 2 kilo\"",
+  "args": {
+    "item_name": "chini",
+    "quantity_text": "2 kilo"
+  },
+  "session": {
+    "sessionId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    "customerNumber": 17,
+    "sessionDate": "2026-12-20",
+    "status": "open",
+    "customerName": null
+  },
+  "latency": {
+    "geminiLiveMs": 640,
+    "dbCommitMs": 35,
+    "totalMs": 702
+  },
+  "telemetry": {
+    "audioMsSent": 1500,
+    "prerollMs": 300
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "type": "error",
+  "code": "SESSION_NOT_FOUND",
+  "sessionId": "unknown-id",
+  "message": "Selected bill was not found / चयनित बिल नहीं मिला"
+}

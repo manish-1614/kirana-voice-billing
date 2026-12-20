@@ -1,0 +1,16 @@
+{
+  "type": "connection_ack",
+  "message": "Connected to Kirana Voice Gateway",
+  "session": {
+    "sessionId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    "customerNumber": 17,
+    "sessionDate": "2026-12-20",
+    "status": "open",
+    "customerName": null
+  },
+  "geminiConfigured": true,
+  "timestamp": "2026-12-20T10:15:30.000Z",
+  "protocolVersion": 1,
+  "serverVersion": "0.1.0",
+  "minAndroidVersionCode": 0
+}

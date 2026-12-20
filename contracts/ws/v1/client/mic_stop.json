@@ -1,0 +1,5 @@
+{
+  "type": "mic_stop",
+  "audioMsSent": 1500,
+  "prerollMs": 300
+}

@@ -1,0 +1,9 @@
+{
+  "type": "voice_detected",
+  "tool": "add_line_item",
+  "detectedSpeech": "\"chini 2 kilo\"",
+  "args": {
+    "item_name": "chini",
+    "quantity_text": "2 kilo"
+  }
+}

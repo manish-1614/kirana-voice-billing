@@ -1,0 +1,24 @@
+{
+  "type": "item_confirmation_required",
+  "pendingId": "pend_1734700000000_ab12cd",
+  "originalCallId": "call_1",
+  "utteranceQuery": "namak",
+  "itemName": "namak",
+  "quantityDisplay": "half kg",
+  "candidates": [
+    {
+      "id": "b1f0a5c2-0000-4000-8000-000000000001",
+      "canonical_name": "Tata Salt 1kg",
+      "unit_type": "packet",
+      "current_price": 28,
+      "similarity": 0.82
+    }
+  ],
+  "session": {
+    "sessionId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+    "customerNumber": 17,
+    "sessionDate": "2026-12-20",
+    "status": "open",
+    "customerName": null
+  }
+}

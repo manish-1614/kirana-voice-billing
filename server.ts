@@ -32,6 +32,7 @@ import {
   clearPendingConfirmationsForSession,
 } from './lib/pending-item-confirmations';
 import { AuthRateLimiter, authorize, extractPin, getClientKey } from './lib/ws-auth';
+import { buildConnectionAck } from './lib/protocol';
 
 const isProduction = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
 const dev = !isProduction;
@@ -444,13 +445,7 @@ async function startServer() {
       }
 
       // 3. Send connection acknowledgment with active session details
-      ws.send(JSON.stringify({
-        type: 'connection_ack',
-        message: 'Connected to Kirana Voice Gateway',
-        session: activeSession,
-        geminiConfigured: Boolean(bridge),
-        timestamp: new Date().toISOString(),
-      }));
+      ws.send(JSON.stringify(buildConnectionAck(activeSession, Boolean(bridge))));
 
       // 4. Handle client messages (audio chunks & control events)
       ws.on('message', async (data: Buffer | string, isBinary: boolean) => {
