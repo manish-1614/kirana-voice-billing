@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
 }
 
 android {
@@ -28,9 +29,18 @@ dependencies {
     api(libs.kotlinx.serialization.json)
     api(libs.kotlinx.coroutines.android)
     api(libs.okhttp)
+    implementation(libs.androidx.datastore.preferences)
+    api(libs.androidx.room.runtime)
+    ksp(libs.androidx.room.compiler)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.androidx.room.testing)
+}
+
+// Room schemas are committed (core/data/schemas/) so migrations can be tested from P5.4.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 // Shared TS<->Kotlin fixtures live at <repo>/contracts (docs/protocol.md).

@@ -1,0 +1,204 @@
+package com.example.kiranavoicebilling.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.kiranavoicebilling.core.domain.format.MoneyFormat
+import com.example.kiranavoicebilling.core.domain.model.BillLine
+import com.example.kiranavoicebilling.voice.Connection
+import com.example.kiranavoicebilling.voice.VoiceUiState
+
+@Composable
+fun PinScreen(
+    defaultServerUrl: String,
+    error: String?,
+    onSubmit: (pin: String, serverUrl: String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var pin by remember { mutableStateOf("") }
+    var server by remember { mutableStateOf(defaultServerUrl) }
+    Column(
+        modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Kirana Billing", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(24.dp))
+        OutlinedTextField(
+            value = pin,
+            onValueChange = { v -> pin = v.filter(Char::isDigit).take(8) },
+            label = { Text("Shop PIN") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = server,
+            onValueChange = { server = it },
+            label = { Text("Server address") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        )
+        if (error != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(error, color = MaterialTheme.colorScheme.error)
+        }
+        Spacer(Modifier.height(16.dp))
+        Button(
+            enabled = pin.length >= 4,
+            onClick = { onSubmit(pin, server.takeIf { it != defaultServerUrl }) },
+        ) { Text("Connect") }
+    }
+}
+
+@Composable
+fun BillingScreen(
+    state: VoiceUiState,
+    lines: List<BillLine>,
+    loadError: String?,
+    onPress: () -> Boolean,
+    onRelease: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val subtotal = lines.sumOf { it.lineTotal }
+    Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Header(state)
+        HorizontalDivider()
+        if (lines.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("No items yet - hold the button and speak", color = Color.Gray)
+            }
+        } else {
+            LazyColumn(Modifier.weight(1f)) {
+                items(lines, key = { it.id }) { line ->
+                    LineRow(line)
+                    HorizontalDivider()
+                }
+            }
+        }
+        val note = loadError ?: state.message
+        if (note != null) Text(note, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 4.dp))
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Subtotal", fontSize = 20.sp)
+            Text(MoneyFormat.rupees(subtotal), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+        if (state.connection == Connection.Failed || state.connection == Connection.Disconnected) {
+            TextButton(onClick = onRetry, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Reconnect") }
+        }
+        TalkButton(holding = state.holding, onPress = onPress, onRelease = onRelease)
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun Header(state: VoiceUiState) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            state.session?.let { "Bill #${it.customerNumber}" } ?: "No bill",
+            fontSize = 26.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Pill(
+                when (state.connection) {
+                    Connection.Connected -> if (state.geminiConfigured) "Online" else "No voice"
+                    Connection.Connecting -> "Connecting"
+                    Connection.Failed -> "Offline"
+                    Connection.Disconnected -> "Offline"
+                },
+                if (state.connection == Connection.Connected && state.geminiConfigured) Color(0xFF2E7D32) else Color(0xFF9E9E9E),
+            )
+            if (state.voiceStatus != "idle" && state.voiceStatus != "ready") Pill(state.voiceStatus, Color(0xFF1565C0))
+        }
+    }
+}
+
+@Composable
+private fun Pill(text: String, color: Color) {
+    Text(
+        text,
+        color = Color.White,
+        fontSize = 13.sp,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(color).padding(horizontal = 10.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun LineRow(line: BillLine) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Column(Modifier.weight(1f)) {
+            Text(line.name, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            val rate = MoneyFormat.rupees(line.unitPrice) + "/" + line.unit + if (line.isPriceOverride) " (special rate)" else ""
+            Text("${line.quantityLabel} x $rate", fontSize = 13.sp, color = Color.Gray)
+        }
+        Text(MoneyFormat.rupees(line.lineTotal), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** Hold-to-talk. [onPress] returns false when voice is not ready, in which case nothing starts. */
+@Composable
+private fun TalkButton(holding: Boolean, onPress: () -> Boolean, onRelease: () -> Unit) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(112.dp)
+                .clip(CircleShape)
+                .background(if (holding) Color(0xFFC62828) else MaterialTheme.colorScheme.primary)
+                .pointerInput(Unit) {
+                    detectTapGestures(onPress = {
+                        if (onPress()) {
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                onRelease()
+                            }
+                        }
+                    })
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(if (holding) "Release" else "Hold", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
