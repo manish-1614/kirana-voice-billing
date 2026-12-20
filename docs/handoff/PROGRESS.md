@@ -23,11 +23,11 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | P0.6 | Migration `10_security_fixes.sql` (disposable DB only) | P0.1 | done | `9b57e83` | not executed (no disposable DB configured); live apply in P6.2 |
 | P0.7 | `docs/protocol.md` + `contracts/ws/v1` + `connection_ack` version fields | P0.3 | done | `cff25f0` | |
 | P1.0 | [H] Android Studio skeleton in `android/`; choose `applicationId` | — | done | `292acc3` | owner kept `com.example.kiranavoicebilling` |
-| P1.1 | Modules, version catalog, build types, network security configs | P1.0 | todo | | |
-| P1.2 | Protocol DTOs + fixture decode tests | P1.1, P0.7 | todo | | |
-| P1.3 | `VoiceSocket` with a single ordered outgoing channel | P1.2 | todo | | |
-| P1.4 | `MicCapture` + `PcmRingBuffer` (300 ms pre-roll, 300 ms tail) | P1.1 | todo | | |
-| P1.5 | Minimal UI: PIN, hold button, bill list, one Room entity | P1.3, P1.4 | todo | | |
+| P1.1 | Modules, version catalog, build types, network security configs | P1.0 | done | `a479bf6` | |
+| P1.2 | Protocol DTOs + fixture decode tests | P1.1, P0.7 | done | `67cab83` | |
+| P1.3 | `VoiceSocket` with a single ordered outgoing channel | P1.2 | done | `e1e16c3` | |
+| P1.4 | `MicCapture` + `PcmRingBuffer` (300 ms pre-roll, 300 ms tail) | P1.1 | done | `b5fd37a` | |
+| P1.5 | Minimal UI: PIN, hold button, bill list, one Room entity | P1.3, P1.4 | done | `92e2834` | emulator smoke test passed (no voice); `0fa43d6` documents both session-items shapes |
 | P1.6 | [H] Emulator tracer run ("do kilo chini") | P1.5, P0.2 | todo | | needs Gemini key approval |
 | P1.7 | [H] Release keystore + signing config | P1.5 | todo | | one-way door |
 | P2.1 | `PttStateMachine` + gesture tests | P1.5 | todo | | |
@@ -76,7 +76,14 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 
 | Library | Version | Verified at (URL) | Date |
 |---|---|---|---|
-| | | | |
+| kotlinx-serialization-json | 1.9.0 | https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-serialization-json/maven-metadata.xml | 2026-12-20 |
+| kotlinx-coroutines | 1.10.2 | https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core/maven-metadata.xml | 2026-12-20 |
+| OkHttp | 5.3.2 | https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp/maven-metadata.xml | 2026-12-20 |
+| JUnit Jupiter (`:core:domain`) | 6.1.3 | https://repo.maven.apache.org/maven2/org/junit/jupiter/junit-jupiter/maven-metadata.xml | 2026-12-20 |
+| KSP | 2.3.16 | https://repo.maven.apache.org/maven2/com/google/devtools/ksp/symbol-processing-api/maven-metadata.xml | 2026-12-20 |
+| Room | 2.8.5 | https://dl.google.com/dl/android/maven2/androidx/room/room-runtime/maven-metadata.xml | 2026-12-20 |
+| DataStore | 1.3.0 | https://dl.google.com/dl/android/maven2/androidx/datastore/datastore-preferences/maven-metadata.xml | 2026-12-20 |
+| Lifecycle | 2.11.1 | https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-runtime-compose/maven-metadata.xml | 2026-12-20 |
 
 ## Blockers
 
@@ -90,9 +97,11 @@ The Android Studio template differs from IMPLEMENTATION_PLAN §5.3. Per the vers
 |---|---|---|---|
 | AGP / Kotlin / Gradle / Compose BOM | 9.4.1 / 2.2.10 / 9.6.0 / 2026.02.01 | "as generated" | keep |
 | compileSdk / targetSdk | 37 | 36 | keep 37 (SDK 37 is installed; owner can lower) |
-| `allowBackup` | true | false | set false in P1.1 |
-| Java source/target | 11 | 17 (`jvmToolchain(17)`) | set in P1.1 |
-| Release `optimization` | disabled | minify + shrink on | set in P1.1 |
+| `allowBackup` | true | false | done in P1.1 (`a479bf6`) |
+| Java source/target | 11 | 17 (`jvmToolchain(17)`) | done in P1.1 |
+| Release `optimization` | disabled | minify + shrink on | done in P1.1; `assembleRelease` (R8) passes |
+| HTTP client | Retrofit | Retrofit + OkHttp | OkHttp only; REST surface is one GET, so Retrofit adds nothing |
+| Room schema export | not required | exported | `core/data/schemas` committed |
 | Gradle daemon toolchain | 25 (`gradle-daemon-jvm.properties`) | JDK 17 | keep; builds pass |
 
 ## Session log
@@ -104,6 +113,21 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-20 — P1.1–P1.5
+- Changed:
+  - P1.1 (`a479bf6`): modules `:app`, `:core:domain`, `:core:data`, `:core:audio`; version catalog; debug/release build types (debug cleartext only to 127.0.0.1/localhost; release needs `KIRANA_BASE_URL`); `allowBackup=false`; Java 17; R8 on.
+  - P1.2 (`67cab83`): protocol DTOs, tolerant decoder with `Unknown` fallback, fixture contract tests shared with the TS side.
+  - P1.3 (`e1e16c3`): `VoiceSocket` with one ordered outgoing channel; PIN in `x-shop-pin` header.
+  - P1.4 (`b5fd37a`): `MicCapture`, `PcmRingBuffer`, `UtteranceGate` (300 ms pre-roll, 100 ms chunks, 300 ms tail, `mic_stop` after the last frame).
+  - P1.5 (`92e2834`): PIN screen, hold-to-talk button, bill list, Room cache, REST `sessionItems`; `0fa43d6` documents both session-items line shapes and adds REST fixtures.
+- Ran:
+  - `.\gradlew.bat test assembleDebug` and `assembleRelease`: pass.
+  - Emulator smoke test (headless `Virtual-Phone`, local server in in-memory mode with blank Gemini/Supabase env, `SHOP_PIN=4821`): PIN header auth, WS connect, `connection_ack` decode, REST refetch, Room, Compose UI and live `bill_items_changed` updates worked (Sugar ₹88 + Atta ₹19 = ₹107, Bill #1).
+  - NOT verified: voice (mic → Gemini → row). Needs the real Gemini key.
+  - Emulator and local server stopped afterwards.
+- Open checkpoints: P1.6 (Gemini key approval + emulator mic = host audio input), P1.7 (keystore)
+- Next: non-[H] work — P2.1/P2.2, P3.1/P3.2, P4.1–P4.3
 
 ### 2026-12-20 — P1.0 (commit), P0.4, P0.5, P0.7, P0.6
 - Changed:
