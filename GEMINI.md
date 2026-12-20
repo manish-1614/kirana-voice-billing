@@ -24,7 +24,7 @@ If pnpm is unavailable, explain that limitation and stop before substituting npm
 - **Voice:** Browser uses `getUserMedia`, a warm `AudioContext`, and `public/audio-worklet.js` to downsample mono microphone audio to 16 kHz 16-bit PCM. `lib/audio/recorder.ts` gates transmission on hold/release, retains a short pre-roll buffer, captures a release tail, and flushes before sending `mic_stop`.
 - **Gemini:** `lib/gemini-live-bridge.ts` proxies audio server-to-server to Gemini Live, uses manual activity signaling, registers function tools from `lib/tool-dispatcher.ts`, serializes tool execution, and queues overlapping speech while tool calls are pending. Preserve the pending-call protocol guard and deterministic audio/control ordering.
 - **Writes:** Gemini function calls are dispatched by `lib/tool-dispatcher.ts`. Do not write to the database from free-form model text or client-supplied interpretations. Validate tool arguments and parse quantity/price deterministically server-side.
-- **Database:** Supabase/Postgres is authoritative for catalog and bill rows. `session_items` changes are reflected through Supabase Realtime and refetching. Do not treat the client UI as the source of truth.
+- **Database:** Supabase/Postgres is authoritative for catalog and bill rows. `session_items` changes reach clients through the server's own WebSocket broadcast (`bill_items_changed` / `session_updated` from `server.ts`) followed by a refetch of `GET /api/session-items`; Supabase Realtime is not used for bill tables. Do not treat the client UI as the source of truth.
 - **Catalog:** `items` are priced SKUs; `item_aliases` map spoken aliases to SKUs; variant groups and group aliases are defined by the additive variant migration. `lib/item-resolver.ts` handles database resolution and the in-memory fallback in `lib/catalog-data.ts`.
 - **Billing:** Each customer bill is a `sessions` row with a daily sequential token. `session_items` stores quantity, selected item, unit-price snapshot, override flag, and line total. Preserve snapshot pricing and subtotal consistency.
 - **Operator model:** Single operator, no user accounts. Do not add authentication or multi-tenant concepts unless specifically requested. Existing PIN gating/configuration is separate and must not be casually removed or redesigned.
@@ -97,3 +97,39 @@ The current scripts are defined in `package.json`. Common commands include:
 - `pnpm test:all`
 
 Before running `test:tools`, `test:all`, or integration scripts, inspect their setup and ensure they cannot write to a real configured Supabase project. Use `pnpm`; never substitute npm commands.
+
+## Android client (`android/`)
+
+A native Kotlin/Jetpack Compose client is being built. It replaces the web client on phones and tablets. The plan, the task board and the agent entry point are in `docs/handoff/` ([START_HERE](docs/handoff/START_HERE.md), [IMPLEMENTATION_PLAN](docs/handoff/IMPLEMENTATION_PLAN.md), [PROGRESS](docs/handoff/PROGRESS.md)). Follow the execution protocol in `IMPLEMENTATION_PLAN.md` §4.
+
+- **Architecture boundary:**
+  - The server (`server.ts` on Cloud Run) keeps the Gemini Live bridge, the dispatcher, the Supabase service-role writes and PIN auth.
+  - The APK must never contain `GEMINI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY` or any other server secret.
+  - Android talks to the server only over `/ws/live` and `/api/*`.
+- **Build tools:**
+  - `pnpm` stays mandatory for the web/server project. Gradle builds `android/` only.
+  - Commands, run from `android\` on Windows PowerShell: `.\gradlew.bat test assembleDebug` and `.\gradlew.bat assembleRelease`.
+  - `gradle` is not on PATH. Use the wrapper that Android Studio generated. If there is no wrapper, stop and ask the owner to create the project in Android Studio.
+- **Library versions:**
+  - Keep the versions the Android Studio template generated in `android/gradle/libs.versions.toml`.
+  - Add a library only at a version you verified on maven.google.com or central.sonatype.com in the same session, and log the URL in `docs/handoff/PROGRESS.md`.
+  - Never downgrade AGP, Kotlin or Gradle to make a build pass.
+- **Protocol compatibility:**
+  - Sideloaded APKs cannot be force-updated, so WebSocket/REST changes within a protocol version must be additive only.
+  - Update `docs/protocol.md` and `contracts/` together with any contract change.
+- **Parity with the TS domain logic:**
+  - The Kotlin ports of `lib/quantity-parser.ts`, `lib/price-parser.ts`, `lib/billing/pricing.ts` and `lib/item-resolver.ts` must pass the shared golden fixtures in `contracts/golden/`.
+  - A TS behaviour change needs `pnpm golden:update` and a reviewed diff.
+- **Secrets and files never to commit:** `android/local.properties`, `*.jks` and `*.keystore`.
+  - The release keystore lives at `%USERPROFILE%\.android-keystores\`.
+  - Its credentials live in `%USERPROFILE%\.gradle\gradle.properties`.
+- **Stop and ask the owner before any of these:**
+  - using the real Gemini key
+  - accessing live Supabase
+  - applying a migration to a non-disposable database
+  - deploying to Cloud Run
+  - choosing the `applicationId`
+  - creating or using the release keystore
+  - installing on a physical device
+  - changing any policy in this file
+- **Offline sync:** this is not yet an approved exception to the "Writes" rule above. It becomes one only after the owner approves task P5.0, which then records the exact exception here.

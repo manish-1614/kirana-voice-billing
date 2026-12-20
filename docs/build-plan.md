@@ -68,6 +68,8 @@
 
 ## Phase 2 — Android
 
+> **Superseded (2026-12-03):** the native Kotlin Android client is now planned in [`handoff/IMPLEMENTATION_PLAN.md`](handoff/IMPLEMENTATION_PLAN.md), with its task board in [`handoff/PROGRESS.md`](handoff/PROGRESS.md). Agents should start from [`handoff/START_HERE.md`](handoff/START_HERE.md). The steps below are kept for history: step 1 is answered by that plan's §2 and §3, step 2 by P1, and step 3 by P2.6 and P6.3.
+
 | Step | Task | Status |
 |---|---|---|
 | 1 | Confirm what ports directly (Supabase client, tool contracts, parser) vs. native rework (mic capture, WS/audio handling) | ⬜ |
