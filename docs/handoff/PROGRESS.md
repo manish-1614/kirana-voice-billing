@@ -13,6 +13,8 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 
 ## Task board
 
+> **2026-12-21: Stage Q is the current stage.** Follow [`QUALITY_AND_RELEASE_PLAN.md`](QUALITY_AND_RELEASE_PLAN.md). Its first task, Q0.1, adds the Stage Q table to this file and corrects the stale rows below (P2.1, P2.2, and the P4 commit hashes).
+
 | ID | Task | Deps | Status | Commit | Notes |
 |---|---|---|---|---|---|
 | P0.1 | [H-lite] Commit pending PTT fix; add `android/` to `.dockerignore` | — | done | `48fcbfa`, `df2f416` | |
