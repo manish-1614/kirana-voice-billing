@@ -127,6 +127,10 @@ sealed interface ServerMessage {
     @Serializable
     data class BillItemsChanged(val sessionId: String) : ServerMessage
 
+    /** Catalog updated (price change, registration, or merge). Client re-fetches GET /api/catalog/export with If-None-Match. */
+    @Serializable
+    data class CatalogChanged(val etag: String? = null) : ServerMessage
+
     @Serializable
     data class Error(
         val code: String? = null,
@@ -164,6 +168,7 @@ object ServerMessageDecoder {
                 "pending_dismissed" -> ProtocolJson.decodeFromJsonElement(ServerMessage.PendingDismissed.serializer(), obj)
                 "session_updated" -> ProtocolJson.decodeFromJsonElement(ServerMessage.SessionUpdated.serializer(), obj)
                 "bill_items_changed" -> ProtocolJson.decodeFromJsonElement(ServerMessage.BillItemsChanged.serializer(), obj)
+                "catalog_changed" -> ProtocolJson.decodeFromJsonElement(ServerMessage.CatalogChanged.serializer(), obj)
                 "error" -> ProtocolJson.decodeFromJsonElement(ServerMessage.Error.serializer(), obj)
                 "pong" -> ServerMessage.Pong
                 else -> ServerMessage.Unknown(type, obj)

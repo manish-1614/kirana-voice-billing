@@ -1,5 +1,6 @@
 package com.example.kiranavoicebilling.voice
 
+import android.media.MediaRecorder
 import com.example.kiranavoicebilling.core.audio.Earcon
 import com.example.kiranavoicebilling.core.audio.MicCapture
 import com.example.kiranavoicebilling.core.audio.PttHost
@@ -7,12 +8,18 @@ import com.example.kiranavoicebilling.core.audio.PttSnapshot
 import com.example.kiranavoicebilling.core.audio.PttState
 import com.example.kiranavoicebilling.core.audio.PttStateMachine
 import com.example.kiranavoicebilling.core.audio.UtteranceGate
+import com.example.kiranavoicebilling.core.data.net.ConnectionManager
+import com.example.kiranavoicebilling.core.data.net.LinkState
 import com.example.kiranavoicebilling.core.data.net.SocketConfig
-import com.example.kiranavoicebilling.core.data.net.SocketState
 import com.example.kiranavoicebilling.core.data.net.VoiceSocket
 import com.example.kiranavoicebilling.core.data.net.protocol.ClientMessage
 import com.example.kiranavoicebilling.core.data.net.protocol.ServerMessage
 import com.example.kiranavoicebilling.core.data.net.protocol.SessionDto
+import com.example.kiranavoicebilling.core.data.prefs.AudioSourceMode
+import com.example.kiranavoicebilling.core.data.prefs.WarmMicMode
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
@@ -27,7 +34,16 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
-enum class Connection { Disconnected, Connecting, Connected, Failed }
+enum class Connection { Disconnected, Connecting, Reconnecting, Connected, Failed }
+
+data class TurnDiagnostics(
+    val turnId: Int = 0,
+    val holdMs: Long = 0,
+    val prerollMs: Long = 0,
+    val geminiLiveMs: Long = 0,
+    val dbCommitMs: Long = 0,
+    val totalMs: Long = 0,
+)
 
 data class VoiceUiState(
     val connection: Connection = Connection.Disconnected,
@@ -36,14 +52,22 @@ data class VoiceUiState(
     /** listening | processing | ready | idle, from the server's `status_change`. */
     val voiceStatus: String = "idle",
     val micRunning: Boolean = false,
+    /** Another app has taken the microphone; ours delivers silence. */
+    val micSilenced: Boolean = false,
     /** Push-to-talk lifecycle (hold rules, slow indicator, notices). */
     val ptt: PttSnapshot = PttSnapshot(),
+    /** Active pending ambiguity awaiting explicit operator confirmation (cleared on reconnect, A11). */
+    val pendingConfirmation: ServerMessage.ItemConfirmationRequired? = null,
+    /** Non-null when server reports `minAndroidVersionCode` newer than this APK. */
+    val updateRequired: Boolean = false,
+    val diagnostics: TurnDiagnostics = TurnDiagnostics(),
     val message: String? = null,
     /** HTTP code of a failed upgrade (401 = wrong PIN, 429 = rate limited). */
     val failureCode: Int? = null,
 ) {
     /** The finger is down and a turn is being captured. */
     val holding: Boolean get() = ptt.state == PttState.Pressed || ptt.state == PttState.Streaming
+    val isFinalized: Boolean get() = session?.status == "finalized" || session?.status == "closed"
 }
 
 /** Platform feedback the controller needs; implemented by the app, no-op in tests. */
@@ -54,7 +78,7 @@ interface Feedback {
 
 /**
  * Glue: one socket, one warm mic, one utterance gate, driven by the [PttStateMachine].
- * Reconnect/backoff arrives in P2.3.
+ * Reconnect, backoff and the 30 s background grace live in [ConnectionManager].
  *
  * [scope] must run on the main thread: the state machine is single-threaded and audio-thread
  * events (tail finished, refused frames) are posted onto it.
@@ -63,20 +87,39 @@ class VoiceController(
     private val okHttp: OkHttpClient,
     private val scope: CoroutineScope,
     private val clientInfo: String,
+    private val appVersionCode: Int,
     private val feedback: Feedback,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private val _state = MutableStateFlow(VoiceUiState())
     val state: StateFlow<VoiceUiState> = _state.asStateFlow()
 
+    private val _events = MutableStateFlow<List<String>>(emptyList())
+    val events: StateFlow<List<String>> = _events.asStateFlow()
+
     private val _refresh = MutableSharedFlow<String>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** Emits a bill id whenever its lines must be re-fetched from `GET /api/session-items`. */
     val refreshRequests: SharedFlow<String> = _refresh.asSharedFlow()
 
+    private val _catalogRefresh = MutableSharedFlow<Unit>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Emits whenever the server notifies `catalog_changed`. */
+    val catalogRefreshRequests: SharedFlow<Unit> = _catalogRefresh.asSharedFlow()
+
+    private val link = ConnectionManager(okHttp, scope)
+    private val socket: VoiceSocket? get() = link.current
+    private var hadConnection = false
+    private var initialSessionId: String? = null
     @Volatile
-    private var socket: VoiceSocket? = null
-    private var jobs = emptyList<Job>()
+    private var pinInQueryFallback = false
+    private var audioSourceMode = AudioSourceMode.VOICE_RECOGNITION
+    private var warmMicMode = WarmMicMode.ALWAYS_FOREGROUND
+    private var micGranted = false
+    private var inForeground = false
+    private var cooldownJob: Job? = null
+    private var turnCounter = 0
+    private var turnStartMs = 0L
 
     // Order matters: mic_stop is sent from onTurnComplete, after the gate has sent the last audio frame.
     private val gate = UtteranceGate(
@@ -86,15 +129,29 @@ class VoiceController(
             ok
         },
         onTurnComplete = { t ->
+            val holdMs = (clock() - turnStartMs).coerceAtLeast(0L)
             socket?.send(ClientMessage.MicStop(t.audioMsSent, t.prerollMs))
-            scope.launch { ptt.onTailComplete() }
+            scope.launch {
+                _state.update {
+                    it.copy(diagnostics = it.diagnostics.copy(turnId = turnCounter, holdMs = holdMs, prerollMs = t.prerollMs))
+                }
+                logEvent("turn#$turnCounter stop hold=${holdMs}ms audio=${t.audioMsSent}ms preroll=${t.prerollMs}ms")
+                ptt.onTailComplete()
+                scheduleCooldownIfNeeded()
+            }
         },
     )
     private val mic = MicCapture(onFrame = gate::onFrame)
 
+    val micLevel: Float get() = mic.level
+
     private val ptt: PttStateMachine = PttStateMachine(
         host = object : PttHost {
             override fun startTurn() {
+                turnCounter += 1
+                turnStartMs = clock()
+                cooldownJob?.cancel()
+                logEvent("turn#$turnCounter start")
                 socket?.send(ClientMessage.MicStart)
                 gate.press()
             }
@@ -102,8 +159,10 @@ class VoiceController(
             override fun endTurn() = gate.release()
 
             override fun cancelTurn() {
+                logEvent("turn#$turnCounter cancel")
                 gate.cancel()
                 socket?.send(ClientMessage.MicCancel)
+                scheduleCooldownIfNeeded()
             }
 
             override fun haptic() = feedback.haptic()
@@ -118,9 +177,18 @@ class VoiceController(
             _state.update { it.copy(ptt = snap) }
             restartTimer()
         }
+        scope.launch { link.messages.collect(::onServerMessage) }
+        scope.launch { link.link.collect(::onLink) }
+        scope.launch { mic.silenced.collect { s -> _state.update { it.copy(micSilenced = s) } } }
+        scope.launch {
+            // A fresh socket cannot carry pending ambiguity state from the old one (plan A11).
+            link.epoch.collect { ep ->
+                if (ep > 0) logEvent("ws open (epoch=$ep)")
+                _state.update { it.copy(voiceStatus = "idle", pendingConfirmation = null) }
+            }
+        }
     }
 
-    /** One timer for the machine: sleep until its next deadline, tick, repeat. */
     private fun restartTimer() {
         timerJob?.cancel()
         val deadline = ptt.nextDeadline() ?: return
@@ -130,35 +198,114 @@ class VoiceController(
         }
     }
 
+    private fun logEvent(msg: String) {
+        val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        val line = "$ts  $msg"
+        _events.update { list -> (list + line).takeLast(MAX_EVENTS) }
+    }
+
+    fun clearEvents() {
+        _events.value = emptyList()
+    }
+
+    val isStarted: Boolean get() = link.isStarted
+
+    fun updateSettings(
+        audioSource: AudioSourceMode,
+        warmMode: WarmMicMode,
+        pinInQuery: Boolean,
+    ) {
+        val sourceChanged = audioSource != audioSourceMode
+        audioSourceMode = audioSource
+        warmMicMode = warmMode
+        pinInQueryFallback = pinInQuery
+        if (sourceChanged) {
+            mic.audioSource = when (audioSource) {
+                AudioSourceMode.VOICE_RECOGNITION -> MediaRecorder.AudioSource.VOICE_RECOGNITION
+                AudioSourceMode.VOICE_COMMUNICATION_NS -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            }
+            mic.enableNoiseSuppressor = audioSource == AudioSourceMode.VOICE_COMMUNICATION_NS
+            if (_state.value.micRunning) {
+                mic.stop()
+                mic.start()
+                _state.update { it.copy(micRunning = mic.state.value == MicCapture.MicState.Running) }
+            }
+            logEvent("audio source -> $audioSource")
+        }
+        if (inForeground && micGranted) {
+            if (warmMicMode == WarmMicMode.ALWAYS_FOREGROUND) {
+                cooldownJob?.cancel()
+                startMic()
+            } else if (!_state.value.holding) {
+                scheduleCooldownIfNeeded()
+            }
+        }
+    }
+
+    private fun scheduleCooldownIfNeeded() {
+        if (warmMicMode != WarmMicMode.ON_TOUCH_COOLDOWN_60S) return
+        cooldownJob?.cancel()
+        cooldownJob = scope.launch {
+            delay(MIC_COOLDOWN_MS)
+            if (!_state.value.holding && warmMicMode == WarmMicMode.ON_TOUCH_COOLDOWN_60S) {
+                stopMic()
+                logEvent("mic cooled down after 60s")
+            }
+        }
+    }
+
+    /** Starts (or restarts) the self-healing connection. The latest bound session is re-sent on every reconnect. */
     fun connect(baseUrl: String, pin: String, sessionId: String?) {
-        disconnect()
+        hadConnection = false
+        initialSessionId = sessionId
         _state.update { it.copy(connection = Connection.Connecting, failureCode = null, message = null) }
-        val s = VoiceSocket(okHttp, scope)
-        socket = s
-        jobs = listOf(
-            scope.launch { s.incoming.collect(::onServerMessage) },
-            scope.launch { s.state.collect { onSocketState(s, it) } },
-        )
-        try {
-            s.connect(SocketConfig(baseUrl = baseUrl, pin = pin, sessionId = sessionId, clientInfo = clientInfo))
-        } catch (e: IllegalArgumentException) {
-            _state.update { it.copy(connection = Connection.Failed, message = "Invalid server address") }
+        logEvent("connecting $baseUrl")
+        link.start {
+            SocketConfig(
+                baseUrl = baseUrl,
+                pin = pin,
+                sessionId = _state.value.session?.sessionId ?: initialSessionId,
+                clientInfo = clientInfo,
+                pinInQuery = pinInQueryFallback,
+            )
         }
     }
 
     fun disconnect() {
-        jobs.forEach { it.cancel() }
-        jobs = emptyList()
+        link.reset()
         ptt.onSocketClosed()
         gate.cancel()
-        socket?.close()
-        socket = null
-        _state.update { it.copy(connection = Connection.Disconnected, voiceStatus = "idle") }
+        _state.update { it.copy(connection = Connection.Disconnected, voiceStatus = "idle", pendingConfirmation = null) }
+    }
+
+    fun onAppForeground(granted: Boolean) {
+        inForeground = true
+        micGranted = granted
+        if (granted && warmMicMode == WarmMicMode.ALWAYS_FOREGROUND) startMic()
+        link.onForeground()
+    }
+
+    fun onAppBackground() {
+        inForeground = false
+        cooldownJob?.cancel()
+        stopMic()
+        link.onBackground()
+    }
+
+    fun onNetworkAvailable() {
+        logEvent("network available")
+        link.onNetworkAvailable()
     }
 
     fun startMic() {
         mic.start()
-        _state.update { it.copy(micRunning = mic.state.value == MicCapture.MicState.Running) }
+        val running = mic.state.value == MicCapture.MicState.Running
+        _state.update { it.copy(micRunning = running) }
+    }
+
+    fun onPause() {
+        ptt.onPause()
+        gate.cancel()
     }
 
     fun stopMic() {
@@ -169,37 +316,85 @@ class VoiceController(
     }
 
     /** Finger down. Returns true if a turn started; refusals publish a [PttSnapshot.notice]. */
-    fun press(pointerId: Int): Boolean =
-        ptt.press(pointerId, socketOpen = socket?.isOpen == true, micReady = _state.value.micRunning)
+    fun press(pointerId: Int): Boolean {
+        if (warmMicMode == WarmMicMode.ON_TOUCH_COOLDOWN_60S && micGranted && !_state.value.micRunning) {
+            startMic()
+        }
+        return ptt.press(
+            pointerId,
+            socketOpen = socket?.isOpen == true,
+            micReady = _state.value.micRunning && !_state.value.micSilenced,
+        )
+    }
 
     fun release(pointerId: Int) = ptt.release(pointerId)
-
     fun pointerCancelled(pointerId: Int) = ptt.pointerCancelled(pointerId)
-
     fun clearNotice() = ptt.clearNotice()
 
-    private fun onSocketState(source: VoiceSocket, st: SocketState) {
-        if (source !== socket) return
+    // Deterministic WS controls (P3.4 / P3.5)
+    fun finalizeBill(): Boolean = (socket?.send(ClientMessage.FinalizeBill) == true).also {
+        if (it) logEvent("send finalize_bill")
+    }
+
+    fun reopenBill(tokenNumber: Int): Boolean = (socket?.send(ClientMessage.ReopenBill(tokenNumber)) == true).also {
+        if (it) logEvent("send reopen_bill #$tokenNumber")
+    }
+
+    fun startNewBill(): Boolean = (socket?.send(ClientMessage.StartNewBill) == true).also {
+        if (it) {
+            _state.update { st -> st.copy(pendingConfirmation = null) }
+            logEvent("send start_new_bill")
+        }
+    }
+
+    fun switchSession(sessionId: String): Boolean = (socket?.send(ClientMessage.SwitchSession(sessionId)) == true).also {
+        if (it) {
+            _state.update { st -> st.copy(pendingConfirmation = null) }
+            logEvent("send switch_session")
+        }
+    }
+
+    fun sendUserText(text: String): Boolean = (socket?.send(ClientMessage.UserText(text)) == true).also {
+        if (it) logEvent("send user_text")
+    }
+
+    fun confirmPendingItem(pendingId: String, selectedCandidateId: String): Boolean =
+        (socket?.send(ClientMessage.ConfirmPendingItem(pendingId, selectedCandidateId)) == true).also {
+            if (it) logEvent("confirm pending $pendingId")
+        }
+
+    fun dismissPendingItem(pendingId: String): Boolean =
+        (socket?.send(ClientMessage.DismissPendingItem(pendingId)) == true).also {
+            if (it) logEvent("dismiss pending $pendingId")
+        }
+
+    private fun onLink(st: LinkState) {
         when (st) {
-            SocketState.Idle, SocketState.Connecting -> Unit
-            SocketState.Open -> Unit // Connected is declared on connection_ack
-            is SocketState.Closed -> {
+            is LinkState.Connecting ->
+                _state.update { it.copy(connection = if (hadConnection) Connection.Reconnecting else Connection.Connecting) }
+            LinkState.Connected -> hadConnection = true
+            is LinkState.Backoff -> {
                 ptt.onSocketClosed()
-                _state.update { it.copy(connection = Connection.Disconnected) }
+                logEvent("ws backoff attempt=${st.attempt} delay=${st.delayMs}ms")
+                _state.update { it.copy(connection = Connection.Reconnecting, voiceStatus = "idle", pendingConfirmation = null) }
             }
-            is SocketState.Failed -> {
+            is LinkState.AuthFailed -> {
                 ptt.onSocketClosed()
+                logEvent("ws auth failed http=${st.httpCode}")
                 _state.update {
                     it.copy(
                         connection = Connection.Failed,
                         failureCode = st.httpCode,
-                        message = when (st.httpCode) {
-                            401 -> "Wrong PIN"
-                            429 -> "Too many wrong PIN attempts - try again in 5 minutes"
-                            else -> "Cannot reach the server"
-                        },
+                        pendingConfirmation = null,
+                        message = if (st.httpCode == 429) "Too many wrong PIN attempts - try again in 5 minutes" else "Wrong PIN",
                     )
                 }
+            }
+            LinkState.BadAddress ->
+                _state.update { it.copy(connection = Connection.Failed, message = "Invalid server address") }
+            LinkState.Stopped -> {
+                ptt.onSocketClosed()
+                _state.update { it.copy(connection = Connection.Disconnected, voiceStatus = "idle", pendingConfirmation = null) }
             }
         }
     }
@@ -207,13 +402,22 @@ class VoiceController(
     private fun onServerMessage(msg: ServerMessage) {
         when (msg) {
             is ServerMessage.ConnectionAck -> {
+                val outdated = msg.minAndroidVersionCode > 0 && appVersionCode < msg.minAndroidVersionCode
+                logEvent("ack proto=${msg.protocolVersion} gemini=${msg.geminiConfigured}")
                 _state.update {
-                    it.copy(connection = Connection.Connected, geminiConfigured = msg.geminiConfigured, session = msg.session)
+                    it.copy(
+                        connection = Connection.Connected,
+                        geminiConfigured = msg.geminiConfigured,
+                        session = msg.session,
+                        updateRequired = outdated,
+                        pendingConfirmation = null,
+                    )
                 }
                 msg.session?.let { _refresh.tryEmit(it.sessionId) }
             }
             is ServerMessage.SessionUpdated -> {
-                _state.update { it.copy(session = msg.session) }
+                logEvent("session_updated #${msg.session.customerNumber} (${msg.session.status})")
+                _state.update { it.copy(session = msg.session, message = msg.message) }
                 _refresh.tryEmit(msg.session.sessionId)
             }
             is ServerMessage.StatusChange -> {
@@ -221,17 +425,67 @@ class VoiceController(
                 if (msg.status == "idle" || msg.status == "ready") ptt.onServerResult()
             }
             is ServerMessage.BillItemsChanged -> _refresh.tryEmit(msg.sessionId)
+            is ServerMessage.CatalogChanged -> {
+                logEvent("catalog_changed")
+                _catalogRefresh.tryEmit(Unit)
+            }
             is ServerMessage.ToolResult -> {
                 ptt.onServerResult()
                 msg.earcon?.let { name -> earconByName(name)?.let(feedback::earcon) }
+                msg.latency?.let { lat ->
+                    _state.update {
+                        it.copy(
+                            diagnostics = it.diagnostics.copy(
+                                geminiLiveMs = lat.geminiLiveMs,
+                                dbCommitMs = lat.dbCommitMs,
+                                totalMs = lat.totalMs,
+                            ),
+                        )
+                    }
+                }
+                logEvent("tool_result ${msg.tool}=${msg.status}")
                 _state.update { it.copy(message = msg.message ?: it.message) }
                 if (msg.status == "ok") _state.value.session?.let { _refresh.tryEmit(it.sessionId) }
             }
-            is ServerMessage.ItemConfirmationRequired ->
-                _state.update { it.copy(message = "Unclear item \"${msg.itemName}\" - confirm on the web app for now") }
-            is ServerMessage.Error -> _state.update { it.copy(message = msg.message ?: msg.code) }
+            is ServerMessage.ItemConfirmationRequired -> {
+                ptt.onServerResult()
+                logEvent("ambiguity ${msg.pendingId} (${msg.candidates.size} candidates)")
+                _state.update { it.copy(pendingConfirmation = msg, message = null) }
+            }
+            is ServerMessage.ConfirmationResult -> {
+                logEvent("confirmation_result ${msg.status}")
+                _state.update {
+                    it.copy(
+                        pendingConfirmation = if (it.pendingConfirmation?.pendingId == msg.pendingId) null else it.pendingConfirmation,
+                        message = msg.message,
+                    )
+                }
+                if (msg.status == "ok") _state.value.session?.let { _refresh.tryEmit(it.sessionId) }
+            }
+            is ServerMessage.PendingDismissed -> {
+                logEvent("pending_dismissed")
+                _state.update {
+                    it.copy(
+                        pendingConfirmation = if (it.pendingConfirmation?.pendingId == msg.pendingId) null else it.pendingConfirmation,
+                    )
+                }
+            }
+            is ServerMessage.Error -> {
+                val friendly = when (msg.code) {
+                    "SESSION_NOT_FOUND" -> "Selected bill was not found / चयनित बिल नहीं मिला"
+                    "VOICE_RECONNECTING" -> "Voice reconnecting — please try again in a moment"
+                    else -> msg.message ?: msg.code
+                }
+                logEvent("error code=${msg.code ?: "none"}")
+                _state.update { it.copy(message = friendly) }
+            }
             else -> Unit
         }
+    }
+
+    private companion object {
+        const val MAX_EVENTS = 50
+        const val MIC_COOLDOWN_MS = 60_000L
     }
 }
 

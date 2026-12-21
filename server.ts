@@ -307,6 +307,9 @@ export function broadcastToClients(
 (globalThis as any).__broadcastSessionUpdate = (session: SessionContext) => {
   broadcastToClients({ type: 'session_updated', session }, session.sessionId);
 };
+(globalThis as any).__broadcastCatalogUpdate = (etag?: string) => {
+  broadcastToClients(etag ? { type: 'catalog_changed', etag } : { type: 'catalog_changed' });
+};
 
 async function startServer() {
   // Fail-fast environment validation

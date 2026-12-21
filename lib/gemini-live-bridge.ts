@@ -52,6 +52,9 @@ export class GeminiLiveBridge {
 
   private isGeminiReady = false;
   private isDestroyed = false;
+  private isReconnecting = false;
+  private resumptionHandle: string | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private utteranceStartTime = 0;
   private utteranceEndTime = 0;
 
@@ -130,10 +133,24 @@ export class GeminiLiveBridge {
 
       // Auto-reconnect if client is still active and bridge wasn't explicitly destroyed
       if (!this.isDestroyed && this.clientWs.readyState === WebSocket.OPEN) {
-        console.log('[Gemini Bridge] Reconnecting to Gemini Live in 1.5s...');
-        setTimeout(() => this.connect(), 1500);
+        this.scheduleReconnect(1500);
       }
     });
+  }
+
+  private scheduleReconnect(delayMs: number) {
+    if (this.isDestroyed || this.reconnectTimer) return;
+    this.isReconnecting = true;
+    this.notifyClient({
+      type: 'error',
+      code: 'VOICE_RECONNECTING',
+      message: 'Voice connection is reconnecting — please retry in a moment',
+    });
+    console.log(`[Gemini Bridge] Reconnecting to Gemini Live in ${delayMs}ms...`);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect();
+    }, delayMs);
   }
 
   /**
@@ -154,6 +171,17 @@ export class GeminiLiveBridge {
           // Native audio model requires AUDIO modality; audio output is suppressed server-side
           responseModalities: ['AUDIO'],
           temperature: 0.1,
+        },
+        // Resume across routine Gemini Live connection rotations (P2.5)
+        sessionResumption: {
+          handle: this.resumptionHandle,
+        },
+        // Compress context window so long shop shifts do not hit audio-only duration limits
+        contextWindowCompression: {
+          triggerTokens: 25000,
+          slidingWindow: {
+            targetTokens: 12500,
+          },
         },
         systemInstruction: {
           parts: [
@@ -273,6 +301,12 @@ export class GeminiLiveBridge {
       };
       this.geminiWs.send(JSON.stringify(activityStartMessage));
       console.log('[Gemini Bridge] 🎙️ Speech started: Sent activityStart signal.');
+    } else if (this.isReconnecting) {
+      this.notifyClient({
+        type: 'error',
+        code: 'VOICE_RECONNECTING',
+        message: 'Voice connection is reconnecting — please retry in a moment',
+      });
     }
   }
 
@@ -353,6 +387,13 @@ export class GeminiLiveBridge {
   public sendUserText(text: string) {
     if (!this.geminiWs || this.geminiWs.readyState !== WebSocket.OPEN || !this.isGeminiReady) {
       console.warn('[Gemini Bridge] Cannot send text; Gemini is not ready');
+      if (this.isReconnecting) {
+        this.notifyClient({
+          type: 'error',
+          code: 'VOICE_RECONNECTING',
+          message: 'Voice connection is reconnecting — please retry in a moment',
+        });
+      }
       return;
     }
 
@@ -406,6 +447,7 @@ export class GeminiLiveBridge {
       // 1. Setup acknowledgment
       if (response.setupComplete) {
         this.isGeminiReady = true;
+        this.isReconnecting = false;
         console.log('[Gemini Bridge] ✅ Setup confirmed by Gemini Live API!');
         this.notifyClient({
           type: 'gemini_ready',
@@ -413,6 +455,22 @@ export class GeminiLiveBridge {
           model: this.model,
           session: this.sessionContext,
         });
+        return;
+      }
+
+      // 1b. Session resumption token updates (P2.5)
+      if (response.sessionResumptionUpdate) {
+        const update = response.sessionResumptionUpdate;
+        if (update.resumable && typeof update.newHandle === 'string' && update.newHandle.length > 0) {
+          this.resumptionHandle = update.newHandle;
+        }
+      }
+
+      // 1c. Server goAway notice before scheduled connection termination (P2.5)
+      if (response.goAway) {
+        console.log(`[Gemini Bridge] goAway received (timeLeft=${response.goAway.timeLeft || 'unknown'}). Rotating connection with resumption handle.`);
+        this.isGeminiReady = false;
+        this.scheduleReconnect(100);
         return;
       }
 
@@ -842,6 +900,11 @@ export class GeminiLiveBridge {
   public destroy() {
     this.isDestroyed = true;
     this.isGeminiReady = false;
+    this.isReconnecting = false;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
 
     if (this.geminiWs) {
       this.geminiWs.removeAllListeners();

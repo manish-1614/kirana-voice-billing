@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSupabase } from '@/lib/supabase/server';
-import { parseSpokenQuantity, CatalogUnitType } from '@/lib/quantity-parser';
-import { parsePricePhrase } from '@/lib/price-parser';
 import { attachVariantInfo } from '@/lib/item-resolver';
 import { SEED_CATALOG } from '@/lib/catalog-data';
 import { IN_MEMORY_SESSION_ITEMS, dispatchToolCall, SessionContext } from '@/lib/tool-dispatcher';
-import { calculateLineTotal, inferSellingMode } from '@/lib/billing/pricing';
+import { computeLineUpdate } from '@/lib/billing/line-mutations';
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -192,104 +190,33 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    let updatedItemId = current.item_id;
-    let updatedQuantity = current.quantity;
-    let updatedUnit = current.unit;
-    let updatedLabel = current.spoken_quantity_label;
-    let updatedPrice = current.unit_price_used;
-    let isOverride = current.is_price_override;
-
-    // Handle variant SKU switch if requested
+    let targetItem: any = null;
     if (itemId && itemId !== current.item_id) {
-      let newItem: any = null;
       const { data: dbItem } = await supabase
         .from('items')
         .select('*')
         .eq('id', itemId)
         .maybeSingle();
 
-      newItem = dbItem;
-      if (!newItem) {
-        newItem = SEED_CATALOG.find((ci) => ci.id === itemId);
-      }
-
-      if (!newItem) {
+      targetItem = dbItem || SEED_CATALOG.find((ci) => ci.id === itemId) || null;
+      if (!targetItem) {
         return NextResponse.json({ error: `Selected variant "${itemId}" not found` }, { status: 404 });
       }
-
-      updatedItemId = newItem.id;
-      updatedUnit = newItem.unit_type;
-
-      // Re-evaluate quantity if quantityText is given or re-check compatibility
-      if (quantityText) {
-        const parseRes = parseSpokenQuantity(quantityText, newItem.unit_type as CatalogUnitType);
-        if (!parseRes.valid) {
-          return NextResponse.json({ error: parseRes.errorMessage || 'Invalid quantity' }, { status: 400 });
-        }
-        updatedQuantity = parseRes.normalizedQuantity;
-        updatedLabel = parseRes.spokenLabel;
-      }
-
-      // Variant price rule:
-      // If user supplied an explicit priceOverride in this update, apply it.
-      // Otherwise reset to the new variant's catalog price and reset is_price_override to false.
-      if (priceOverride !== undefined && priceOverride !== null && priceOverride !== '') {
-        const priceParse = parsePricePhrase(priceOverride);
-        if (priceParse.valid) {
-          updatedPrice = priceParse.price!;
-          isOverride = updatedPrice !== newItem.current_price;
-        }
-      } else {
-        updatedPrice = newItem.current_price;
-        isOverride = false;
-      }
-    } else {
-      // Standard quantity update without changing item
-      if (quantityText) {
-        const unitType = (current.items?.unit_type || current.unit) as CatalogUnitType;
-        const parseRes = parseSpokenQuantity(quantityText, unitType);
-        if (!parseRes.valid) {
-          return NextResponse.json({ error: parseRes.errorMessage || 'Invalid quantity' }, { status: 400 });
-        }
-        updatedQuantity = parseRes.normalizedQuantity;
-        updatedUnit = parseRes.targetUnit;
-        updatedLabel = parseRes.spokenLabel;
-      }
-
-      // Price override update
-      if (priceOverride !== undefined && priceOverride !== null && priceOverride !== '') {
-        const priceParse = parsePricePhrase(priceOverride);
-        if (priceParse.valid) {
-          updatedPrice = priceParse.price!;
-          isOverride = updatedPrice !== (current.items?.current_price ?? updatedPrice);
-        }
-      }
     }
 
-    if (updatedQuantity <= 0) {
-      return NextResponse.json({ error: 'Quantity must be greater than zero' }, { status: 400 });
-    }
-
-    const sellingMode = current.items?.selling_mode || inferSellingMode(updatedUnit, current.items?.category);
-    const newLineTotal = calculateLineTotal({
-      sellingMode,
-      unit: updatedUnit,
-      quantity: updatedQuantity,
-      unitPrice: updatedPrice,
-      isPriceOverride: isOverride,
+    const computed = computeLineUpdate({
+      current,
+      quantityText,
+      priceOverride,
+      targetItem,
     });
+    if (!computed.ok) {
+      return NextResponse.json({ error: computed.error }, { status: computed.status });
+    }
 
     const { data: updated, error: updateErr } = await supabase
       .from('session_items')
-      .update({
-        item_id: updatedItemId,
-        quantity: updatedQuantity,
-        unit: updatedUnit,
-        spoken_quantity_label: updatedLabel,
-        unit_price_used: updatedPrice,
-        is_price_override: isOverride,
-        line_total: newLineTotal,
-      })
+      .update(computed.update)
       .eq('id', id)
       .select('*, items(id, canonical_name, unit_type, current_price)')
       .single();

@@ -21,6 +21,7 @@ android {
     testOptions {
         // OkHttp probes android.util.Log on init; return defaults instead of throwing in JVM tests.
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -36,6 +37,7 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.androidx.room.testing)
+    testImplementation(libs.robolectric)
 }
 
 // Room schemas are committed (core/data/schemas/) so migrations can be tested from P5.4.

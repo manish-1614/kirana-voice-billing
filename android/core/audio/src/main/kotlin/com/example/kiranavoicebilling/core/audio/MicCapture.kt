@@ -2,8 +2,14 @@ package com.example.kiranavoicebilling.core.audio
 
 import android.annotation.SuppressLint
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
+import android.media.audiofx.NoiseSuppressor
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,7 +27,8 @@ import kotlin.math.sqrt
  * [PcmRingBuffer], which are tested on the JVM. Real capture is verified on a device (P1.6).
  */
 class MicCapture(
-    private val audioSource: Int = MediaRecorder.AudioSource.VOICE_RECOGNITION,
+    @Volatile var audioSource: Int = MediaRecorder.AudioSource.VOICE_RECOGNITION,
+    @Volatile var enableNoiseSuppressor: Boolean = false,
     private val onFrame: (ByteArray) -> Unit,
 ) {
     sealed interface MicState {
@@ -33,6 +40,17 @@ class MicCapture(
 
     private val _state = MutableStateFlow<MicState>(MicState.Stopped)
     val state: StateFlow<MicState> = _state.asStateFlow()
+
+    private val _silenced = MutableStateFlow(false)
+
+    /**
+     * True while another app holds the microphone and the system silences ours (API 29+; always false
+     * below). The recorder keeps running and delivers zeros, so the UI must say why nothing is heard.
+     */
+    val silenced: StateFlow<Boolean> = _silenced.asStateFlow()
+
+    private var recordingCallback: AudioManager.AudioRecordingCallback? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
 
     /** Last frame RMS, 0..1, for the level meter in the debug sheet. */
     @Volatile
@@ -83,6 +101,12 @@ class MicCapture(
             return
         }
         record = rec
+        if (enableNoiseSuppressor && NoiseSuppressor.isAvailable()) {
+            noiseSuppressor = runCatching {
+                NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true }
+            }.getOrNull()
+        }
+        watchSilenced(rec)
         running = true
         _state.value = MicState.Running
         thread = Thread({ readLoop(rec) }, "kirana-mic").also { it.start() }
@@ -94,12 +118,34 @@ class MicCapture(
         thread?.join(500)
         thread = null
         record?.let {
+            unwatchSilenced(it)
             try { it.stop() } catch (_: IllegalStateException) {}
             it.release()
         }
+        noiseSuppressor?.let { runCatching { it.release() } }
+        noiseSuppressor = null
         record = null
+        _silenced.value = false
         level = 0f
         if (_state.value == MicState.Running) _state.value = MicState.Stopped
+    }
+
+    private fun watchSilenced(rec: AudioRecord) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val cb = object : AudioManager.AudioRecordingCallback() {
+            override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
+                val mine = configs.firstOrNull { it.clientAudioSessionId == rec.audioSessionId }
+                _silenced.value = mine?.isClientSilenced == true
+            }
+        }
+        recordingCallback = cb
+        rec.registerAudioRecordingCallback({ Handler(Looper.getMainLooper()).post(it) }, cb)
+    }
+
+    private fun unwatchSilenced(rec: AudioRecord) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        recordingCallback?.let { runCatching { rec.unregisterAudioRecordingCallback(it) } }
+        recordingCallback = null
     }
 
     private fun readLoop(rec: AudioRecord) {

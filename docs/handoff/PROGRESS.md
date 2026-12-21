@@ -32,15 +32,15 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | P1.7 | [H] Release keystore + signing config | P1.5 | todo | | one-way door |
 | P2.1 | `PttStateMachine` + gesture tests | P1.5 | todo | | |
 | P2.2 | Earcons (`AudioTrack` static) | P1.5 | todo | | batchable with P2.1 |
-| P2.3 | `ConnectionManager` (backoff, rebind, 60-min cut, mic silenced) | P2.1 | todo | | |
-| P2.4 | Keystore PIN, header auth, debug sheet, audio-source A/B | P2.3, P0.4 | todo | | |
-| P2.5 | Server: Gemini `goAway`, session resumption, `VOICE_RECONNECTING` | P0.5 | todo | | |
-| P2.6 | [H] Physical-phone voice check (release APK) | P2.1–P2.5 | todo | | |
-| P3.1 | Server: `/api/catalog/export` (ETag), `catalog_changed`, `/api/sync/bills` | P0.7 | todo | | |
-| P3.2 | Server: move PATCH logic to `lib/billing/line-mutations.ts` | P0.5 | todo | | |
-| P3.3 | Room v1 + `CatalogRepository` + `BillRepository` | P3.1, P1.5 | todo | | |
-| P3.4 | `BillingScreen` core (adaptive; deterministic finalize/undo) | P3.3, P2.1 | todo | | |
-| P3.5 | Edit sheet, ambiguity banner, unknown item, history, customer name | P3.4 | todo | | merge stays web-only |
+| P2.3 | `ConnectionManager` (backoff, rebind, 60-min cut, mic silenced) | P2.1 | done | *(this commit)* | + API 26–30 `VibratorManager` fix & `ON_PAUSE` PTT cancel |
+| P2.4 | Keystore PIN, header auth, debug sheet, audio-source A/B | P2.3, P0.4 | done | *(this commit)* | `PinCipher` AES-GCM + `DebugSheet` + `VOICE_COMMUNICATION`+NS + 60s mic cooldown |
+| P2.5 | Server: Gemini `goAway`, session resumption, `VOICE_RECONNECTING` | P0.5 | done | *(this commit)* | 22/22 bridge tests pass |
+| P2.6 | [H] Physical-phone voice check (release APK) | P2.1–P2.5 | todo | | deferred until after emulator testing |
+| P3.1 | Server: `/api/catalog/export` (ETag), `catalog_changed`, `/api/sync/bills` | P0.7 | done | *(this commit)* | 13 server WS fixtures |
+| P3.2 | Server: move PATCH logic to `lib/billing/line-mutations.ts` | P0.5 | done | *(this commit)* | 6/6 line-mutation tests pass |
+| P3.3 | Room v1 + `CatalogRepository` + `BillRepository` | P3.1, P1.5 | done | *(this commit)* | Room `Migration(1, 2)` + schemas `1.json`/`2.json` + Robolectric tests |
+| P3.4 | `BillingScreen` core (adaptive; deterministic finalize/undo) | P3.3, P2.1 | done | *(this commit)* | `WindowWidthSizeClass` phone/tablet layout |
+| P3.5 | Edit sheet, ambiguity banner, unknown item, history, customer name | P3.4 | done | *(this commit)* | merge stays web-only; `AmbiguityBannerTest` compiled |
 | P3.6 | [H] Online counter script on phone + tablet | P3.5 | todo | | |
 | P4.1 | Golden fixtures + `scripts/golden/export.ts` + `golden:check` | P0.1 | todo | | can run in parallel with P1–P3 |
 | P4.2 | Kotlin `parseSpokenQuantity` / `parsePricePhrase` | P4.1, P1.1 | todo | | |
@@ -84,6 +84,9 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | Room | 2.8.5 | https://dl.google.com/dl/android/maven2/androidx/room/room-runtime/maven-metadata.xml | 2026-12-20 |
 | DataStore | 1.3.0 | https://dl.google.com/dl/android/maven2/androidx/datastore/datastore-preferences/maven-metadata.xml | 2026-12-20 |
 | Lifecycle | 2.11.1 | https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-runtime-compose/maven-metadata.xml | 2026-12-20 |
+| material3-window-size-class | 1.5.0 | https://dl.google.com/dl/android/maven2/androidx/compose/material3/material3-window-size-class/maven-metadata.xml | 2026-12-21 |
+| Robolectric | 4.18.1 | https://repo.maven.apache.org/maven2/org/robolectric/robolectric/maven-metadata.xml | 2026-12-21 |
+| OkHttp (CVE check) | 5.3.2 (latest on Maven Central: 5.5.1) | https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp/maven-metadata.xml | 2026-12-21 — CVE-2026-129482 affects `<=5.5.1` (`CertificatePinner` only; unused here) |
 
 ## Blockers
 
@@ -113,6 +116,21 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-21 — Stage 0–2 (P2.3–P2.5, P3.1–P3.5)
+- Changed:
+  - Stage 0: stabilized uncommitted P2.3 (`ConnectionManager`, `NetworkWatcher`, `micSilenced`); fixed API 26–30 `VibratorManager` crash in `AndroidFeedback.kt`; added `ON_PAUSE` PTT cancel in `MainActivity.kt`/`MainViewModel.kt`/`VoiceController.kt`; documented OkHttp `CVE-2026-129482` non-reachability (no `CertificatePinner`, Maven Central latest is still 5.5.1).
+  - P2.4: `PinCipher` (Android Keystore AES-GCM alias `kirana_pin` + legacy plaintext migration), `SettingsStore` prefs (`keepScreenOn`, `audioSourceMode`, `warmMicMode`, `pinInQueryFallback`), `MicCapture` `NoiseSuppressor` support, `DebugSheet` (RMS bar, turn telemetry, last 50 events, toggles).
+  - P2.5: `lib/gemini-live-bridge.ts` (`sessionResumption`, `contextWindowCompression`, `goAway` rotation, `VOICE_RECONNECTING` error) + 2 new tests (22/22 pass).
+  - P3.1/P3.2: `GET /api/catalog/export` (SHA-256 ETag / 304), `GET /api/sync/bills`, `catalog_changed` WS event + fixture (`13` server fixtures), extracted `lib/billing/line-mutations.ts` from `app/api/session-items/route.ts` PATCH.
+  - P3.3: Room v2 schema (`Migration(1, 2)`, schemas `1.json`/`2.json`), `CatalogRepository` (ETag + Room variant lookup, A12), `BillRepository`, expanded `RestApi`, Robolectric + MockWebServer tests.
+  - P3.4/P3.5: adaptive phone/tablet `BillingScreen` (`WindowWidthSizeClass`), `BillTable`, `ManualItemAdd`, `ControlsBar` (deterministic Finalize/Reopen/Undo/New Bill/`user_text`), `EditItemSheet`, `AmbiguityBanner` (no auto-submit, hardware 1–9 + Enter, cleared on reconnect A11), `AddUnknownItemDialog`, `RecentBillsSheet`, `CustomerNameField`, `AmbiguityBannerTest`.
+- Ran:
+  - `pnpm test:all` (blanked Supabase/Gemini/Disposable env vars): exit code 0 (24 suites passed).
+  - `.\gradlew.bat test assembleDebug assembleDebugAndroidTest`: BUILD SUCCESSFUL in 46s (all modules + Robolectric + MockWebServer + contract tests passed; `androidTest` compiled).
+  - NOT verified: live voice (P1.6 Gemini key), live Supabase, physical device (P2.6/P3.6), release APK signing (P1.7).
+- Open checkpoints: P1.6 (live Gemini voice test on emulator), P1.7 (release keystore), P2.6/P3.6 (physical phone/tablet when ready).
+- Next: Stage 3 (P4.1–P4.3 golden fixtures and Kotlin domain port).
 
 ### 2026-12-20 — P1.1–P1.5
 - Changed:

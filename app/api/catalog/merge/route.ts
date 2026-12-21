@@ -41,6 +41,10 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    if (typeof (globalThis as any).__broadcastCatalogUpdate === 'function') {
+      (globalThis as any).__broadcastCatalogUpdate();
+    }
+
     return NextResponse.json(result);
   } catch (err: any) {
     return NextResponse.json({ error: err.message }, { status: 500 });

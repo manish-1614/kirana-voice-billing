@@ -46,6 +46,7 @@ export const SERVER_MESSAGE_TYPES = [
   'pending_dismissed',
   'session_updated',
   'bill_items_changed',
+  'catalog_changed',
   'error',
   'pong',
 ] as const;

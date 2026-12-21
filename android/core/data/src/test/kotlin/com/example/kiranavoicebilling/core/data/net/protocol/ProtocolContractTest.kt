@@ -26,7 +26,7 @@ class ProtocolContractTest {
     @Test
     fun everyServerFixtureDecodesToAKnownType() {
         val files = fixtures("server")
-        assertEquals("expected 12 server fixtures", 12, files.size)
+        assertEquals("expected 13 server fixtures", 13, files.size)
         for (file in files) {
             val msg = ServerMessageDecoder.decode(file.readText())
             assertFalse("${file.name} decoded as Unknown", msg is ServerMessage.Unknown)
@@ -85,9 +85,12 @@ class ProtocolContractTest {
 
     @Test
     fun unknownTypeAndUnknownFieldsAreTolerated() {
-        val future = ServerMessageDecoder.decode("""{"type":"catalog_changed","etag":"abc"}""")
+        val future = ServerMessageDecoder.decode("""{"type":"some_future_event","etag":"abc"}""")
         assertTrue(future is ServerMessage.Unknown)
-        assertEquals("catalog_changed", (future as ServerMessage.Unknown).type)
+        assertEquals("some_future_event", (future as ServerMessage.Unknown).type)
+
+        val catalogChanged = ServerMessageDecoder.decode("""{"type":"catalog_changed","etag":"sha256-abc"}""")
+        assertEquals(ServerMessage.CatalogChanged("sha256-abc"), catalogChanged)
 
         val extra = ServerMessageDecoder.decode("""{"type":"status_change","status":"ready","brandNewField":42}""")
         assertEquals(ServerMessage.StatusChange("ready"), extra)

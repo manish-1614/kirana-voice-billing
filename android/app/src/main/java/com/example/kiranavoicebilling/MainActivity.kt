@@ -12,7 +12,14 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
+import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -20,8 +27,13 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.kiranavoicebilling.core.domain.model.BillLine
 import com.example.kiranavoicebilling.ui.BillingScreen
+import com.example.kiranavoicebilling.ui.DebugSheet
 import com.example.kiranavoicebilling.ui.PinScreen
+import com.example.kiranavoicebilling.ui.billing.AddUnknownItemDialog
+import com.example.kiranavoicebilling.ui.billing.EditItemSheet
+import com.example.kiranavoicebilling.ui.billing.RecentBillsSheet
 import com.example.kiranavoicebilling.ui.theme.KiranaVoiceBillingTheme
 
 class MainActivity : ComponentActivity() {
@@ -38,49 +50,161 @@ class MainActivity : ComponentActivity() {
     private fun hasMicPermission() =
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+    @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) // a setting to turn this off comes later
         setContent {
             KiranaVoiceBillingTheme {
+                val windowSize = calculateWindowSizeClass(this)
+                val twoPane = windowSize.widthSizeClass != WindowWidthSizeClass.Compact
                 val settings by viewModel.settings.collectAsStateWithLifecycle()
                 val voiceState by viewModel.voice.state.collectAsStateWithLifecycle()
+                val events by viewModel.voice.events.collectAsStateWithLifecycle()
                 val lines by viewModel.lines.collectAsStateWithLifecycle()
+                val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
+                val editVariants by viewModel.editVariants.collectAsStateWithLifecycle()
+                val recentBills by viewModel.recentBills.collectAsStateWithLifecycle()
                 val loadError by viewModel.loadError.collectAsStateWithLifecycle()
 
-                // Warm mic and socket live exactly while the app is in the foreground.
+                var showDebug by remember { mutableStateOf(false) }
+                var editingLine by remember { mutableStateOf<BillLine?>(null) }
+                var newItemPrefill by remember { mutableStateOf<String?>(null) }
+                var showHistory by remember { mutableStateOf(false) }
+
+                LaunchedEffect(settings?.keepScreenOn) {
+                    if (settings?.keepScreenOn != false) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+
                 LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.onForeground(hasMicPermission()) }
+                LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { viewModel.onPause() }
                 LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.onBackground() }
 
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
                     val current = settings
                     when {
-                        current == null -> Unit // DataStore still loading
+                        current == null -> Unit
                         current.pin == null -> PinScreen(
                             defaultServerUrl = current.serverUrl ?: BuildConfig.BASE_URL,
                             error = voiceState.message.takeIf { voiceState.failureCode == 401 },
                             onSubmit = viewModel::submitPin,
                             modifier = Modifier.padding(innerPadding),
                         )
-                        else -> BillingScreen(
-                            state = voiceState,
-                            lines = lines,
-                            loadError = loadError,
-                            onPress = { pointerId ->
-                                if (!hasMicPermission()) {
-                                    micPermission.launch(Manifest.permission.RECORD_AUDIO)
-                                    false
-                                } else {
-                                    viewModel.press(pointerId)
+                        else -> {
+                            BillingScreen(
+                                state = voiceState,
+                                lines = lines,
+                                suggestions = suggestions,
+                                loadError = loadError,
+                                twoPane = twoPane,
+                                onPress = { pointerId ->
+                                    if (!hasMicPermission()) {
+                                        micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                                        false
+                                    } else {
+                                        viewModel.press(pointerId)
+                                    }
+                                },
+                                onRelease = viewModel::release,
+                                onPointerCancel = viewModel::pointerCancelled,
+                                onNoticeShown = viewModel::clearNotice,
+                                onRetry = viewModel::retry,
+                                onOpenDebug = { showDebug = true },
+                                onSuggestionQuery = viewModel::onSuggestionQuery,
+                                onManualAdd = viewModel::addManualItem,
+                                onOpenNewItem = { prefill -> newItemPrefill = prefill },
+                                onLineClick = { line ->
+                                    editingLine = line
+                                    viewModel.loadVariantsFor(line)
+                                },
+                                onUndo = viewModel::undoLastItem,
+                                onFinalize = viewModel::finalizeBill,
+                                onReopen = {
+                                    voiceState.session?.let { s ->
+                                        viewModel.reopenBill(s.customerNumber, s.sessionId)
+                                    }
+                                },
+                                onNewBill = viewModel::startNewBill,
+                                onOpenHistory = {
+                                    showHistory = true
+                                    viewModel.loadRecentBills()
+                                },
+                                onSendUserText = viewModel::sendUserText,
+                                onSaveCustomerName = viewModel::updateCustomerName,
+                                onConfirmPending = viewModel::confirmPendingItem,
+                                onDismissPending = viewModel::dismissPendingItem,
+                                modifier = Modifier.padding(innerPadding),
+                            )
+
+                            if (showDebug) {
+                                DebugSheet(
+                                    diagnostics = voiceState.diagnostics,
+                                    events = events,
+                                    micLevel = viewModel.voice.micLevel,
+                                    settings = current,
+                                    onAudioSourceChange = viewModel::setAudioSourceMode,
+                                    onWarmMicChange = viewModel::setWarmMicMode,
+                                    onKeepScreenOnChange = viewModel::setKeepScreenOn,
+                                    onPinInQueryChange = viewModel::setPinInQueryFallback,
+                                    onClearEvents = viewModel.voice::clearEvents,
+                                    onDismiss = { showDebug = false },
+                                )
+                            }
+
+                            editingLine?.let { line ->
+                                EditItemSheet(
+                                    line = line,
+                                    variants = editVariants,
+                                    onSave = { id, qty, price, variantId ->
+                                        viewModel.updateLineItem(id, qty, price, variantId)
+                                        editingLine = null
+                                    },
+                                    onDelete = { id ->
+                                        viewModel.deleteLineItem(id)
+                                        editingLine = null
+                                    },
+                                    onDismiss = { editingLine = null },
+                                )
+                            }
+
+                            val sid = voiceState.session?.sessionId
+                            newItemPrefill?.let { prefill ->
+                                if (sid != null) {
+                                    AddUnknownItemDialog(
+                                        sessionId = sid,
+                                        prefillName = prefill,
+                                        onSubmit = { req ->
+                                            viewModel.registerAndAddItem(req)
+                                            newItemPrefill = null
+                                        },
+                                        onDismiss = { newItemPrefill = null },
+                                    )
                                 }
-                            },
-                            onRelease = viewModel::release,
-                            onPointerCancel = viewModel::pointerCancelled,
-                            onNoticeShown = viewModel::clearNotice,
-                            onRetry = viewModel::retry,
-                            modifier = Modifier.padding(innerPadding),
-                        )
+                            }
+
+                            if (showHistory) {
+                                RecentBillsSheet(
+                                    sessions = recentBills.sessions,
+                                    hasMore = recentBills.hasMore,
+                                    loading = recentBills.loading,
+                                    onSearch = { q -> viewModel.loadRecentBills(q, append = false) },
+                                    onLoadMore = { viewModel.loadRecentBills(recentBills.lastQuery, append = true) },
+                                    onSwitch = { s ->
+                                        viewModel.switchSession(s.id)
+                                        showHistory = false
+                                    },
+                                    onReopen = { s ->
+                                        viewModel.reopenBill(s.customerNumber, s.id)
+                                        showHistory = false
+                                    },
+                                    onDismiss = { showHistory = false },
+                                )
+                            }
+                        }
                     }
                 }
             }

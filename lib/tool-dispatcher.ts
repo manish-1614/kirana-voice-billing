@@ -1340,9 +1340,12 @@ async function handleUpdateCatalogPrice(
     }
   }
 
-  // Notify connected operator WebSockets of the repriced bill items
+  // Notify connected operator WebSockets of the repriced bill items and catalog update
   if (context?.sessionId && typeof (globalThis as any).__broadcastBillUpdate === 'function') {
     (globalThis as any).__broadcastBillUpdate(context.sessionId);
+  }
+  if (typeof (globalThis as any).__broadcastCatalogUpdate === 'function') {
+    (globalThis as any).__broadcastCatalogUpdate();
   }
 
   return {
@@ -1833,6 +1836,9 @@ async function handleRegisterCatalogItem(
   };
 
   addDynamicCatalogItem(newItem);
+  if (typeof (globalThis as any).__broadcastCatalogUpdate === 'function') {
+    (globalThis as any).__broadcastCatalogUpdate();
+  }
 
   return {
     status: 'ok',
@@ -2014,6 +2020,9 @@ export async function registerCatalogItemAndAddLine(
         if (typeof (globalThis as any).__broadcastBillUpdate === 'function') {
           (globalThis as any).__broadcastBillUpdate(context.sessionId);
         }
+        if (typeof (globalThis as any).__broadcastCatalogUpdate === 'function') {
+          (globalThis as any).__broadcastCatalogUpdate();
+        }
 
         return {
           status: 'ok',
@@ -2040,6 +2049,9 @@ export async function registerCatalogItemAndAddLine(
     const row = Array.isArray(data) ? data[0] : data;
     if (typeof (globalThis as any).__broadcastBillUpdate === 'function') {
       (globalThis as any).__broadcastBillUpdate(context.sessionId);
+    }
+    if (typeof (globalThis as any).__broadcastCatalogUpdate === 'function') {
+      (globalThis as any).__broadcastCatalogUpdate();
     }
 
     return {
@@ -2499,6 +2511,10 @@ export async function mergeCatalogItems(
         }
       }
     }
+  }
+
+  if (typeof (globalThis as any).__broadcastCatalogUpdate === 'function') {
+    (globalThis as any).__broadcastCatalogUpdate();
   }
 
   return {

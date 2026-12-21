@@ -625,7 +625,53 @@ export async function runBridgeTests() {
   t20.bridge.destroy();
   console.log('✅ Test 20 Passed: spoken string price override preserved for confirmation.');
 
-  console.log('\n🎉 ALL 20 GEMINI LIVE BRIDGE TESTS PASSED SUCCESSFULLY!');
+  // Test 21 (P2.5): setup includes sessionResumption and contextWindowCompression
+  console.log('Testing Test 21: setup carries sessionResumption and contextWindowCompression...');
+  const t21 = createTestBridge('session-t21');
+  const t21Setup = JSON.parse(t21.geminiWs.sentMessages[0]);
+  assert(
+    t21Setup.setup?.sessionResumption !== undefined && t21Setup.setup.sessionResumption.handle === null,
+    'Initial setup must include sessionResumption.handle = null'
+  );
+  assert(
+    t21Setup.setup?.contextWindowCompression?.slidingWindow?.targetTokens > 0,
+    'Setup must enable contextWindowCompression slidingWindow'
+  );
+  t21.bridge.destroy();
+  console.log('✅ Test 21 Passed: sessionResumption & contextWindowCompression configured.');
+
+  // Test 22 (P2.5): sessionResumptionUpdate caches handle and goAway triggers VOICE_RECONNECTING + reconnect with handle
+  console.log('Testing Test 22: sessionResumptionUpdate + goAway rotation...');
+  const t22 = createTestBridge('session-t22');
+  t22.geminiWs.simulateIncoming({ setupComplete: {} });
+  t22.geminiWs.simulateIncoming({
+    sessionResumptionUpdate: { newHandle: 'resume-token-abc', resumable: true },
+  });
+  assert((t22.bridge as any).resumptionHandle === 'resume-token-abc', 'Resumption handle must be cached');
+  t22.geminiWs.simulateIncoming({ goAway: { timeLeft: '5s' } });
+  const t22ReconnMsg = t22.clientWs.sentMessages.map((m) => JSON.parse(m)).find((m) => m.code === 'VOICE_RECONNECTING');
+  assert(Boolean(t22ReconnMsg), 'goAway must notify client with VOICE_RECONNECTING');
+  assert((t22.bridge as any).isGeminiReady === false, 'Bridge must not be ready during goAway reconnect');
+  // Calling startSpeech while reconnecting emits VOICE_RECONNECTING instead of silent drop
+  const beforeStartCount = t22.clientWs.sentMessages.length;
+  t22.bridge.startSpeech();
+  const afterStartMsgs = t22.clientWs.sentMessages.slice(beforeStartCount).map((m) => JSON.parse(m));
+  assert(
+    afterStartMsgs.some((m) => m.type === 'error' && m.code === 'VOICE_RECONNECTING'),
+    'startSpeech during reconnect must notify VOICE_RECONNECTING'
+  );
+  // Sending setup on the resumed connection carries the cached handle
+  const sentBeforeManualSetup = t22.geminiWs.sentMessages.length;
+  (t22.bridge as any).sendSetupMessage();
+  const resumedSetup = JSON.parse(t22.geminiWs.sentMessages[sentBeforeManualSetup]);
+  assert(
+    resumedSetup.setup?.sessionResumption?.handle === 'resume-token-abc',
+    'Resumed setup must carry cached resumptionHandle'
+  );
+  t22.bridge.destroy();
+  console.log('✅ Test 22 Passed: goAway rotation and VOICE_RECONNECTING work cleanly.');
+
+  console.log('\n🎉 ALL 22 GEMINI LIVE BRIDGE TESTS PASSED SUCCESSFULLY!');
 }
 
 // Direct execution support

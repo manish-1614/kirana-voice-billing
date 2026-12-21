@@ -82,6 +82,7 @@ Unknown client message types are logged and ignored.
 | `pending_dismissed` | `pendingId` | Result of `dismiss_pending_item`. |
 | `session_updated` | `session`, `message?` | The bound bill changed (new bill, switch, finalize, reopen, customer name). Sent only to sockets bound to that bill (plus the requester). |
 | `bill_items_changed` | `sessionId` | Lines changed. **Client must re-fetch `GET /api/session-items?sessionId=`.** |
+| `catalog_changed` | `etag?` | Catalog changed (price update, registration, merge). **Client re-fetches `GET /api/catalog/export` with `If-None-Match`.** |
 | `error` | `code?`, `message`, `sessionId?` | See §3.5. |
 | `pong` | — | Reply to `ping`. |
 
@@ -105,6 +106,7 @@ Unknown client message types are logged and ignored.
 |---|---|
 | `SESSION_NOT_FOUND` | `switch_session` named an unknown bill. Binding unchanged. Carries `sessionId`. |
 | `DB_CONNECTION_FAILED` | The server could not initialize the session at connect time. Every later message gets an error `tool_result`. |
+| `VOICE_RECONNECTING` | Gemini Live is rotating/reconnecting (e.g., after `goAway`). Retry speech shortly. |
 | *(no code)* | Gemini connection errors are sent as `error{message}`. |
 
 ## 4. REST `/api/*`
@@ -123,6 +125,8 @@ All endpoints need the `x-shop-pin` header except `GET /api/health`. Errors are 
 | `GET /api/catalog/suggestions?q=` | `q` | `{suggestions:[...]}` (max 5; empty list when `q` is empty) |
 | `POST /api/catalog/register-and-add` | `{sessionId, canonicalName, aliasText?, sellingMode?, unitType?, price, quantity, spokenQuantityLabel?, category?}` | Dispatcher result. `400` on a missing field or failure. |
 | `POST /api/catalog/merge` | `{sourceId, targetId, sessionId?}` | Dispatcher result. `400` for a missing id or merging an item into itself. **Web-only; Android does not call it.** |
+| `GET /api/catalog/export` | Optional `If-None-Match` header | `{items, aliases, variantGroups, variantGroupAliases}` with SHA-256 `ETag`; `304 Not Modified` when unchanged. |
+| `GET /api/sync/bills?from=YYYY-MM-DD&to=` | `from` required, `to` defaults to `from` | `{sessions:[{..., lines:[...]}], from, to}`. |
 
 ### 4.1 `GET /api/session-items` line shapes
 
@@ -144,4 +148,4 @@ After any mutation, the server broadcasts `bill_items_changed` / `session_update
 
 ## 5. Not in v1
 
-These arrive in later protocol versions and are **not available** today: `GET /api/catalog/export`, `catalog_changed`, `GET /api/sync/bills`, `POST /api/sync`, the `?v=2` WebSocket handshake (no bill created on connect). They will be added to this document, with fixtures in `contracts/ws/v2/`, by their own tasks.
+These arrive in later protocol versions and are **not available** today: `POST /api/sync` and the `?v=2` WebSocket handshake (no bill created on connect). They will be added to this document, with fixtures in `contracts/ws/v2/`, by their own tasks.

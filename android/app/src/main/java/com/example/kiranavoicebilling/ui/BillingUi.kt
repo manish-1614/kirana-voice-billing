@@ -9,13 +9,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,9 +24,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,8 +45,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.kiranavoicebilling.core.audio.PttNotice
 import com.example.kiranavoicebilling.core.audio.PttState
+import com.example.kiranavoicebilling.core.data.db.CatalogItemEntity
 import com.example.kiranavoicebilling.core.domain.format.MoneyFormat
 import com.example.kiranavoicebilling.core.domain.model.BillLine
+import com.example.kiranavoicebilling.ui.billing.AmbiguityBanner
+import com.example.kiranavoicebilling.ui.billing.BillTable
+import com.example.kiranavoicebilling.ui.billing.ControlsBar
+import com.example.kiranavoicebilling.ui.billing.CustomerNameField
+import com.example.kiranavoicebilling.ui.billing.ManualItemAdd
 import com.example.kiranavoicebilling.voice.Connection
 import com.example.kiranavoicebilling.voice.VoiceUiState
 import kotlinx.coroutines.delay
@@ -99,81 +105,250 @@ fun PinScreen(
 fun BillingScreen(
     state: VoiceUiState,
     lines: List<BillLine>,
+    suggestions: List<CatalogItemEntity>,
     loadError: String?,
+    twoPane: Boolean,
     onPress: (pointerId: Int) -> Boolean,
     onRelease: (pointerId: Int) -> Unit,
     onPointerCancel: (pointerId: Int) -> Unit,
     onNoticeShown: () -> Unit,
     onRetry: () -> Unit,
+    onOpenDebug: () -> Unit,
+    onSuggestionQuery: (String) -> Unit,
+    onManualAdd: (itemName: String, quantityText: String) -> Unit,
+    onOpenNewItem: (prefillName: String) -> Unit,
+    onLineClick: (BillLine) -> Unit,
+    onUndo: () -> Unit,
+    onFinalize: () -> Unit,
+    onReopen: () -> Unit,
+    onNewBill: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onSendUserText: (String) -> Unit,
+    onSaveCustomerName: (String) -> Unit,
+    onConfirmPending: (pendingId: String, candidateId: String) -> Unit,
+    onDismissPending: (pendingId: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val subtotal = lines.sumOf { it.lineTotal }
+    val isFinalized = state.isFinalized
+    val voiceOnline = state.connection == Connection.Connected && state.geminiConfigured
+    val notice = state.ptt.notice
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            delay(NOTICE_MS)
+            onNoticeShown()
+        }
+    }
+
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Header(state)
+        Header(state, onOpenDebug)
+        if (state.updateRequired) {
+            Text(
+                "Update required for full voice support — manual billing still works.",
+                color = Color(0xFFEF6C00),
+                fontSize = 13.sp,
+                modifier = Modifier.padding(vertical = 4.dp),
+            )
+        }
         HorizontalDivider()
-        if (lines.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("No items yet - hold the button and speak", color = Color.Gray)
+
+        val bannersContent: @Composable () -> Unit = {
+            state.pendingConfirmation?.let { prompt ->
+                Spacer(Modifier.height(6.dp))
+                AmbiguityBanner(
+                    prompt = prompt,
+                    onConfirm = onConfirmPending,
+                    onDismiss = onDismissPending,
+                )
             }
-        } else {
-            LazyColumn(Modifier.weight(1f)) {
-                items(lines, key = { it.id }) { line ->
-                    LineRow(line)
+            if (state.micSilenced) {
+                Text(
+                    "Mic in use by another app / माइक दूसरे ऐप में है",
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
+            }
+            if (state.ptt.slow) {
+                Text(
+                    "Slow network - taking longer than expected / थोड़ा समय लग रहा है",
+                    color = Color(0xFFEF6C00),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
+            }
+            val note = notice?.let(::noticeText) ?: loadError ?: state.message
+            if (note != null) {
+                Text(
+                    note,
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
+            }
+        }
+
+        val subtotalRow: @Composable () -> Unit = {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (isFinalized) "Total (Finalized)" else "Subtotal",
+                    fontSize = 19.sp,
+                )
+                Text(MoneyFormat.rupees(subtotal), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        if (twoPane) {
+            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1.25f).fillMaxHeight().padding(top = 8.dp)) {
+                    state.session?.let { s ->
+                        CustomerNameField(
+                            sessionId = s.sessionId,
+                            initialName = s.customerName,
+                            enabled = !isFinalized,
+                            onSave = onSaveCustomerName,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    bannersContent()
+                    BillTable(
+                        lines = lines,
+                        editable = !isFinalized,
+                        onLineClick = onLineClick,
+                        modifier = Modifier.weight(1f),
+                    )
                     HorizontalDivider()
+                    subtotalRow()
+                }
+                VerticalDivider()
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().padding(top = 8.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ManualItemAdd(
+                            enabled = !isFinalized && state.session != null,
+                            suggestions = suggestions,
+                            onQueryChange = onSuggestionQuery,
+                            onAdd = onManualAdd,
+                            onOpenNewItem = onOpenNewItem,
+                        )
+                        ControlsBar(
+                            isFinalized = isFinalized,
+                            hasLines = lines.isNotEmpty(),
+                            voiceOnline = voiceOnline,
+                            onUndo = onUndo,
+                            onFinalize = onFinalize,
+                            onReopen = onReopen,
+                            onNewBill = onNewBill,
+                            onHistory = onOpenHistory,
+                            onSendUserText = onSendUserText,
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                        if (state.connection == Connection.Failed || state.connection == Connection.Disconnected) {
+                            TextButton(onClick = onRetry) { Text("Reconnect") }
+                        }
+                        TalkButton(
+                            holding = state.holding,
+                            waiting = state.ptt.state == PttState.Tail || state.ptt.state == PttState.AwaitingResult,
+                            onPress = onPress,
+                            onRelease = onRelease,
+                            onPointerCancel = onPointerCancel,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
                 }
             }
-        }
-        val notice = state.ptt.notice
-        LaunchedEffect(notice) {
-            if (notice != null) {
-                delay(NOTICE_MS)
-                onNoticeShown()
+        } else {
+            Column(Modifier.weight(1f).fillMaxWidth()) {
+                bannersContent()
+                BillTable(
+                    lines = lines,
+                    editable = !isFinalized,
+                    onLineClick = onLineClick,
+                    modifier = Modifier.weight(1f),
+                )
+                HorizontalDivider()
+                state.session?.let { s ->
+                    Spacer(Modifier.height(4.dp))
+                    CustomerNameField(
+                        sessionId = s.sessionId,
+                        initialName = s.customerName,
+                        enabled = !isFinalized,
+                        onSave = onSaveCustomerName,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                ManualItemAdd(
+                    enabled = !isFinalized && state.session != null,
+                    suggestions = suggestions,
+                    onQueryChange = onSuggestionQuery,
+                    onAdd = onManualAdd,
+                    onOpenNewItem = onOpenNewItem,
+                )
+                Spacer(Modifier.height(4.dp))
+                ControlsBar(
+                    isFinalized = isFinalized,
+                    hasLines = lines.isNotEmpty(),
+                    voiceOnline = voiceOnline,
+                    onUndo = onUndo,
+                    onFinalize = onFinalize,
+                    onReopen = onReopen,
+                    onNewBill = onNewBill,
+                    onHistory = onOpenHistory,
+                    onSendUserText = onSendUserText,
+                )
+                subtotalRow()
+                if (state.connection == Connection.Failed || state.connection == Connection.Disconnected) {
+                    TextButton(onClick = onRetry, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                        Text("Reconnect")
+                    }
+                }
+                TalkButton(
+                    holding = state.holding,
+                    waiting = state.ptt.state == PttState.Tail || state.ptt.state == PttState.AwaitingResult,
+                    onPress = onPress,
+                    onRelease = onRelease,
+                    onPointerCancel = onPointerCancel,
+                )
+                Spacer(Modifier.height(12.dp))
             }
         }
-        if (state.ptt.slow) Text("Slow network - taking longer than expected / थोड़ा समय लग रहा है", color = Color(0xFFEF6C00), modifier = Modifier.padding(vertical = 4.dp))
-        val note = notice?.let(::noticeText) ?: loadError ?: state.message
-        if (note != null) Text(note, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 4.dp))
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Subtotal", fontSize = 20.sp)
-            Text(MoneyFormat.rupees(subtotal), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        }
-        if (state.connection == Connection.Failed || state.connection == Connection.Disconnected) {
-            TextButton(onClick = onRetry, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Reconnect") }
-        }
-        TalkButton(
-            holding = state.holding,
-            waiting = state.ptt.state == PttState.Tail || state.ptt.state == PttState.AwaitingResult,
-            onPress = onPress,
-            onRelease = onRelease,
-            onPointerCancel = onPointerCancel,
-        )
-        Spacer(Modifier.height(16.dp))
     }
 }
 
 @Composable
-private fun Header(state: VoiceUiState) {
+private fun Header(state: VoiceUiState, onOpenDebug: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        Modifier.fillMaxWidth().padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             state.session?.let { "Bill #${it.customerNumber}" } ?: "No bill",
-            fontSize = 26.sp,
+            fontSize = 24.sp,
             fontWeight = FontWeight.Bold,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Pill(
                 when (state.connection) {
                     Connection.Connected -> if (state.geminiConfigured) "Online" else "No voice"
                     Connection.Connecting -> "Connecting"
+                    Connection.Reconnecting -> "Reconnecting"
                     Connection.Failed -> "Offline"
                     Connection.Disconnected -> "Offline"
                 },
                 if (state.connection == Connection.Connected && state.geminiConfigured) Color(0xFF2E7D32) else Color(0xFF9E9E9E),
             )
-            if (state.voiceStatus != "idle" && state.voiceStatus != "ready") Pill(state.voiceStatus, Color(0xFF1565C0))
+            if (state.voiceStatus != "idle" && state.voiceStatus != "ready") {
+                Pill(state.voiceStatus, Color(0xFF1565C0))
+            }
+            TextButton(onClick = onOpenDebug) { Text("Diag") }
         }
     }
 }
@@ -183,21 +358,9 @@ private fun Pill(text: String, color: Color) {
     Text(
         text,
         color = Color.White,
-        fontSize = 13.sp,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(color).padding(horizontal = 10.dp, vertical = 4.dp),
+        fontSize = 12.sp,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(color).padding(horizontal = 9.dp, vertical = 3.dp),
     )
-}
-
-@Composable
-private fun LineRow(line: BillLine) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        Column(Modifier.weight(1f)) {
-            Text(line.name, fontSize = 18.sp, fontWeight = FontWeight.Medium)
-            val rate = MoneyFormat.rupees(line.unitPrice) + "/" + line.unit + if (line.isPriceOverride) " (special rate)" else ""
-            Text("${line.quantityLabel} x $rate", fontSize = 13.sp, color = Color.Gray)
-        }
-        Text(MoneyFormat.rupees(line.lineTotal), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-    }
 }
 
 private const val NOTICE_MS = 2_500L
@@ -226,7 +389,7 @@ internal fun TalkButton(
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Box(
             Modifier
-                .size(112.dp)
+                .size(104.dp)
                 .clip(CircleShape)
                 .background(
                     when {
@@ -275,7 +438,9 @@ internal fun TalkButton(
                     waiting -> "..."
                     else -> "Hold"
                 },
-                color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
             )
         }
     }

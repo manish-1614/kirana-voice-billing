@@ -2,13 +2,17 @@ package com.example.kiranavoicebilling
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.kiranavoicebilling.core.data.db.toDomain
-import com.example.kiranavoicebilling.core.data.db.toEntity
+import com.example.kiranavoicebilling.core.data.db.CatalogItemEntity
 import com.example.kiranavoicebilling.core.data.net.ApiException
+import com.example.kiranavoicebilling.core.data.net.RegisterAndAddRequest
 import com.example.kiranavoicebilling.core.data.net.RestApi
+import com.example.kiranavoicebilling.core.data.net.SessionSummaryDto
+import com.example.kiranavoicebilling.core.data.prefs.AudioSourceMode
 import com.example.kiranavoicebilling.core.data.prefs.Settings
+import com.example.kiranavoicebilling.core.data.prefs.WarmMicMode
 import com.example.kiranavoicebilling.core.domain.model.BillLine
 import com.example.kiranavoicebilling.voice.Connection
+import com.example.kiranavoicebilling.voice.NetworkWatcher
 import com.example.kiranavoicebilling.voice.VoiceController
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,69 +22,129 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+data class RecentBillsState(
+    val sessions: List<SessionSummaryDto> = emptyList(),
+    val nextCursor: String? = null,
+    val hasMore: Boolean = false,
+    val loading: Boolean = false,
+    val lastQuery: String = "",
+)
+
 class MainViewModel(private val container: AppContainer) : ViewModel() {
 
-    val voice = VoiceController(container.okHttp, viewModelScope, container.clientInfo, container.feedback)
+    val voice = VoiceController(
+        okHttp = container.okHttp,
+        scope = viewModelScope,
+        clientInfo = container.clientInfo,
+        appVersionCode = BuildConfig.VERSION_CODE,
+        feedback = container.feedback,
+    )
 
     /** Null until DataStore has been read once. */
     val settings: StateFlow<Settings?> =
-        container.settings.settings.map<Settings, Settings?> { it }
+        container.settings.settings
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val _loadError = MutableStateFlow<String?>(null)
     val loadError: StateFlow<String?> = _loadError
 
+    private val _suggestions = MutableStateFlow<List<CatalogItemEntity>>(emptyList())
+    val suggestions: StateFlow<List<CatalogItemEntity>> = _suggestions
+
+    private val _editVariants = MutableStateFlow<List<CatalogItemEntity>>(emptyList())
+    val editVariants: StateFlow<List<CatalogItemEntity>> = _editVariants
+
+    private val _recentBills = MutableStateFlow(RecentBillsState())
+    val recentBills: StateFlow<RecentBillsState> = _recentBills
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val lines: StateFlow<List<BillLine>> = voice.state
-        .map { it.session?.sessionId }
-        .distinctUntilChanged()
-        .flatMapLatest { id ->
+        .flatMapLatest { st ->
+            val id = st.session?.sessionId
             if (id == null) flowOf(emptyList())
-            else container.database.billLines().observe(id).map { rows -> rows.map { it.toDomain() } }
+            else container.billRepo.observeLines(id)
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private var foreground = false
     private var micGranted = false
 
+    private val network = NetworkWatcher(container.appContext) { voice.onNetworkAvailable() }
+
     init {
+        viewModelScope.launch { container.settings.migratePlaintextPinIfNeeded() }
+        viewModelScope.launch {
+            settings.collect { s ->
+                if (s != null) {
+                    voice.updateSettings(s.audioSourceMode, s.warmMicMode, s.pinInQueryFallback)
+                }
+            }
+        }
         viewModelScope.launch { voice.refreshRequests.collect(::refreshLines) }
+        viewModelScope.launch { voice.catalogRefreshRequests.collect { refreshCatalog() } }
         viewModelScope.launch {
-            // Remember the bill so a restart reconnects to it instead of opening another one.
-            voice.state.map { it.session?.sessionId }.distinctUntilChanged().collect { id ->
-                if (id != null) container.settings.saveLastSession(id)
+            voice.state.collect { st ->
+                val sess = st.session ?: return@collect
+                container.billRepo.upsertSessionHeader(sess)
             }
         }
         viewModelScope.launch {
-            // A wrong PIN sends the operator back to the PIN screen.
-            voice.state.map { it.failureCode }.distinctUntilChanged().collect { code ->
-                if (code == 401) container.settings.clearPin()
+            var lastId: String? = null
+            voice.state.collect { st ->
+                val id = st.session?.sessionId
+                if (id != null && id != lastId) {
+                    lastId = id
+                    container.settings.saveLastSession(id)
+                }
             }
         }
+        viewModelScope.launch {
+            var lastCode: Int? = null
+            voice.state.collect { st ->
+                if (st.failureCode != lastCode) {
+                    lastCode = st.failureCode
+                    if (st.failureCode == 401) container.settings.clearPin()
+                }
+            }
+        }
+    }
+
+    private suspend fun buildApi(): RestApi? {
+        val s = container.settings.settings.first()
+        val pin = s.pin ?: return null
+        return RestApi(container.okHttp, s.serverUrl ?: BuildConfig.BASE_URL, pin, container.clientInfo)
     }
 
     fun submitPin(pin: String, serverUrl: String?) {
         viewModelScope.launch {
             container.settings.savePinAndServer(pin.trim(), serverUrl)
             connectIfReady()
+            refreshCatalog()
         }
     }
 
     fun onForeground(micPermissionGranted: Boolean) {
         foreground = true
         micGranted = micPermissionGranted
-        if (micGranted) voice.startMic()
-        viewModelScope.launch { connectIfReady() }
+        network.start()
+        viewModelScope.launch {
+            connectIfReady()
+            voice.onAppForeground(micPermissionGranted)
+            refreshCatalog()
+        }
+    }
+
+    fun onPause() {
+        voice.onPause()
     }
 
     fun onBackground() {
         foreground = false
-        voice.stopMic()
-        voice.disconnect()
+        network.stop()
+        voice.onAppBackground()
     }
 
     fun onMicPermissionResult(granted: Boolean) {
@@ -92,26 +156,217 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun release(pointerId: Int) = voice.release(pointerId)
     fun pointerCancelled(pointerId: Int) = voice.pointerCancelled(pointerId)
     fun clearNotice() = voice.clearNotice()
-
     fun retry() {
-        viewModelScope.launch { connectIfReady() }
+        viewModelScope.launch {
+            connectIfReady(force = true)
+            refreshCatalog()
+        }
     }
 
-    private suspend fun connectIfReady() {
+    // Settings toggles (DebugSheet, P2.4)
+    fun setAudioSourceMode(mode: AudioSourceMode) {
+        viewModelScope.launch { container.settings.setAudioSourceMode(mode) }
+    }
+
+    fun setWarmMicMode(mode: WarmMicMode) {
+        viewModelScope.launch { container.settings.setWarmMicMode(mode) }
+    }
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        viewModelScope.launch { container.settings.setKeepScreenOn(enabled) }
+    }
+
+    fun setPinInQueryFallback(enabled: Boolean) {
+        viewModelScope.launch { container.settings.setPinInQueryFallback(enabled) }
+    }
+
+    // Catalog autocomplete & variants (Room, P3.3)
+    fun onSuggestionQuery(query: String) {
+        viewModelScope.launch {
+            _suggestions.value = container.catalogRepo.searchSuggestions(query)
+        }
+    }
+
+    fun loadVariantsFor(line: BillLine) {
+        viewModelScope.launch {
+            _editVariants.value = container.catalogRepo.variantsForItem(line.itemId)
+        }
+    }
+
+    fun refreshCatalog(force: Boolean = false) {
+        viewModelScope.launch {
+            val api = buildApi() ?: return@launch
+            runCatching { container.catalogRepo.refresh(api, force) }
+        }
+    }
+
+    // Billing actions (P3.4 / P3.5)
+    fun addManualItem(itemName: String, quantityText: String) {
+        val sid = voice.state.value.session?.sessionId ?: return
+        viewModelScope.launch {
+            val api = buildApi() ?: return@launch
+            try {
+                container.billRepo.addManualLine(api, sid, itemName, quantityText)
+                _loadError.value = null
+            } catch (e: ApiException) {
+                _loadError.value = e.message
+            }
+        }
+    }
+
+    fun updateLineItem(lineId: String, quantityText: String?, priceOverride: String?, variantItemId: String?) {
+        val sid = voice.state.value.session?.sessionId ?: return
+        viewModelScope.launch {
+            val api = buildApi() ?: return@launch
+            try {
+                container.billRepo.updateLine(api, sid, lineId, quantityText, priceOverride, variantItemId)
+                _loadError.value = null
+            } catch (e: ApiException) {
+                _loadError.value = e.message
+            }
+        }
+    }
+
+    fun deleteLineItem(lineId: String) {
+        val sid = voice.state.value.session?.sessionId ?: return
+        viewModelScope.launch {
+            val api = buildApi() ?: return@launch
+            try {
+                container.billRepo.deleteLine(api, sid, lineId)
+                _loadError.value = null
+            } catch (e: ApiException) {
+                _loadError.value = e.message
+            }
+        }
+    }
+
+    fun undoLastItem() {
+        val sid = voice.state.value.session?.sessionId ?: return
+        val current = lines.value
+        viewModelScope.launch {
+            val api = buildApi() ?: return@launch
+            try {
+                container.billRepo.undoLastLine(api, sid, current)
+                _loadError.value = null
+            } catch (e: ApiException) {
+                _loadError.value = e.message
+            }
+        }
+    }
+
+    fun registerAndAddItem(req: RegisterAndAddRequest) {
+        viewModelScope.launch {
+            val api = buildApi() ?: return@launch
+            try {
+                container.billRepo.registerAndAdd(api, req)
+                container.catalogRepo.refresh(api, force = true)
+                _loadError.value = null
+            } catch (e: ApiException) {
+                _loadError.value = e.message
+            }
+        }
+    }
+
+    fun updateCustomerName(name: String) {
+        val sid = voice.state.value.session?.sessionId ?: return
+        viewModelScope.launch {
+            val api = buildApi() ?: return@launch
+            try {
+                container.billRepo.updateCustomerName(api, sid, name)
+                _loadError.value = null
+            } catch (e: ApiException) {
+                _loadError.value = e.message
+            }
+        }
+    }
+
+    fun finalizeBill() {
+        if (!voice.finalizeBill()) {
+            val sid = voice.state.value.session?.sessionId ?: return
+            viewModelScope.launch {
+                val api = buildApi() ?: return@launch
+                runCatching { api.sessionAction("finalize", sessionId = sid) }
+                    .onFailure { _loadError.value = it.message }
+            }
+        }
+    }
+
+    fun reopenBill(tokenNumber: Int, sessionId: String? = null) {
+        if (!voice.reopenBill(tokenNumber)) {
+            val sid = sessionId ?: voice.state.value.session?.sessionId
+            viewModelScope.launch {
+                val api = buildApi() ?: return@launch
+                runCatching { api.sessionAction("reopen", sessionId = sid, tokenNumber = tokenNumber) }
+                    .onFailure { _loadError.value = it.message }
+            }
+        }
+    }
+
+    fun startNewBill() {
+        if (!voice.startNewBill()) _loadError.value = "Reconnect to start a new bill"
+    }
+
+    fun switchSession(sessionId: String) {
+        if (!voice.switchSession(sessionId)) _loadError.value = "Reconnect to switch bills"
+    }
+
+    fun sendUserText(text: String) {
+        voice.sendUserText(text)
+    }
+
+    fun confirmPendingItem(pendingId: String, candidateId: String) {
+        voice.confirmPendingItem(pendingId, candidateId)
+    }
+
+    fun dismissPendingItem(pendingId: String) {
+        voice.dismissPendingItem(pendingId)
+    }
+
+    // Recent bills paging (P3.5)
+    fun loadRecentBills(query: String = "", append: Boolean = false) {
+        viewModelScope.launch {
+            val api = buildApi() ?: return@launch
+            val cursor = if (append) _recentBills.value.nextCursor else null
+            _recentBills.value = _recentBills.value.copy(loading = true, lastQuery = query)
+            try {
+                val tokenNum = query.toIntOrNull()
+                val page = container.billRepo.listSessions(
+                    api = api,
+                    search = if (tokenNum == null) query.takeIf { it.isNotBlank() } else null,
+                    token = tokenNum,
+                    cursor = cursor,
+                )
+                val merged = if (append) _recentBills.value.sessions + page.sessions else page.sessions
+                _recentBills.value = RecentBillsState(
+                    sessions = merged,
+                    nextCursor = page.nextCursor,
+                    hasMore = page.hasMore,
+                    loading = false,
+                    lastQuery = query,
+                )
+            } catch (e: ApiException) {
+                _recentBills.value = _recentBills.value.copy(loading = false)
+                _loadError.value = e.message
+            }
+        }
+    }
+
+    private suspend fun connectIfReady(force: Boolean = false) {
         if (!foreground) return
         val s = container.settings.settings.first()
         val pin = s.pin ?: return
-        if (voice.state.value.connection == Connection.Connecting || voice.state.value.connection == Connection.Connected) return
+        val failed = voice.state.value.connection == Connection.Failed
+        if (!force && voice.isStarted && !failed) {
+            voice.onAppForeground(micGranted)
+            return
+        }
         voice.connect(s.serverUrl ?: BuildConfig.BASE_URL, pin, s.lastSessionId)
     }
 
     private suspend fun refreshLines(sessionId: String) {
-        val s = container.settings.settings.first()
-        val pin = s.pin ?: return
-        val api = RestApi(container.okHttp, s.serverUrl ?: BuildConfig.BASE_URL, pin, container.clientInfo)
+        val api = buildApi() ?: return
         try {
-            val fresh = api.sessionItems(sessionId)
-            container.database.billLines().replaceForSession(sessionId, fresh.mapIndexed { i, l -> l.toEntity(i) })
+            container.billRepo.refreshLines(api, sessionId)
             _loadError.value = null
         } catch (e: ApiException) {
             _loadError.value = "Could not load bill: ${e.message}"
