@@ -32,19 +32,19 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | P1.7 | [H] Release keystore + signing config | P1.5 | todo | | one-way door |
 | P2.1 | `PttStateMachine` + gesture tests | P1.5 | todo | | |
 | P2.2 | Earcons (`AudioTrack` static) | P1.5 | todo | | batchable with P2.1 |
-| P2.3 | `ConnectionManager` (backoff, rebind, 60-min cut, mic silenced) | P2.1 | done | *(this commit)* | + API 26–30 `VibratorManager` fix & `ON_PAUSE` PTT cancel |
-| P2.4 | Keystore PIN, header auth, debug sheet, audio-source A/B | P2.3, P0.4 | done | *(this commit)* | `PinCipher` AES-GCM + `DebugSheet` + `VOICE_COMMUNICATION`+NS + 60s mic cooldown |
-| P2.5 | Server: Gemini `goAway`, session resumption, `VOICE_RECONNECTING` | P0.5 | done | *(this commit)* | 22/22 bridge tests pass |
+| P2.3 | `ConnectionManager` (backoff, rebind, 60-min cut, mic silenced) | P2.1 | done | `925b71f` | + API 26–30 `VibratorManager` fix & `ON_PAUSE` PTT cancel |
+| P2.4 | Keystore PIN, header auth, debug sheet, audio-source A/B | P2.3, P0.4 | done | `925b71f` | `PinCipher` AES-GCM + `DebugSheet` + `VOICE_COMMUNICATION`+NS + 60s mic cooldown |
+| P2.5 | Server: Gemini `goAway`, session resumption, `VOICE_RECONNECTING` | P0.5 | done | `925b71f` | 22/22 bridge tests pass |
 | P2.6 | [H] Physical-phone voice check (release APK) | P2.1–P2.5 | todo | | deferred until after emulator testing |
-| P3.1 | Server: `/api/catalog/export` (ETag), `catalog_changed`, `/api/sync/bills` | P0.7 | done | *(this commit)* | 13 server WS fixtures |
-| P3.2 | Server: move PATCH logic to `lib/billing/line-mutations.ts` | P0.5 | done | *(this commit)* | 6/6 line-mutation tests pass |
-| P3.3 | Room v1 + `CatalogRepository` + `BillRepository` | P3.1, P1.5 | done | *(this commit)* | Room `Migration(1, 2)` + schemas `1.json`/`2.json` + Robolectric tests |
-| P3.4 | `BillingScreen` core (adaptive; deterministic finalize/undo) | P3.3, P2.1 | done | *(this commit)* | `WindowWidthSizeClass` phone/tablet layout |
-| P3.5 | Edit sheet, ambiguity banner, unknown item, history, customer name | P3.4 | done | *(this commit)* | merge stays web-only; `AmbiguityBannerTest` compiled |
+| P3.1 | Server: `/api/catalog/export` (ETag), `catalog_changed`, `/api/sync/bills` | P0.7 | done | `925b71f` | 13 server WS fixtures |
+| P3.2 | Server: move PATCH logic to `lib/billing/line-mutations.ts` | P0.5 | done | `925b71f` | 6/6 line-mutation tests pass |
+| P3.3 | Room v1 + `CatalogRepository` + `BillRepository` | P3.1, P1.5 | done | `925b71f` | Room `Migration(1, 2)` + schemas `1.json`/`2.json` + Robolectric tests |
+| P3.4 | `BillingScreen` core (adaptive; deterministic finalize/undo) | P3.3, P2.1 | done | `925b71f` | `WindowWidthSizeClass` phone/tablet layout |
+| P3.5 | Edit sheet, ambiguity banner, unknown item, history, customer name | P3.4 | done | `925b71f` | merge stays web-only; `AmbiguityBannerTest` compiled |
 | P3.6 | [H] Online counter script on phone + tablet | P3.5 | todo | | |
-| P4.1 | Golden fixtures + `scripts/golden/export.ts` + `golden:check` | P0.1 | todo | | can run in parallel with P1–P3 |
-| P4.2 | Kotlin `parseSpokenQuantity` / `parsePricePhrase` | P4.1, P1.1 | todo | | |
-| P4.3 | Kotlin pricing + resolver; mutation check | P4.2 | todo | | |
+| P4.1 | Golden fixtures + `scripts/golden/export.ts` + `golden:check` | P0.1 | done | *(this commit)* | 5 golden fixture files; appended to `test:all` |
+| P4.2 | Kotlin `parseSpokenQuantity` / `parsePricePhrase` | P4.1, P1.1 | done | *(this commit)* | JS `floor(x + 0.5)` + `Number.EPSILON` parity |
+| P4.3 | Kotlin pricing + resolver; mutation check | P4.2 | done | *(this commit)* | 143/143 domain tests; mutation failed both checks |
 | P5.0 | [H] Approve offline sync policy + `O-n` tokens; amend GEMINI.md | P3.6, P4.3 | todo | | one-way door |
 | P5.1 | Migration `11_android_sync.sql` (disposable DB only) | P5.0 | todo | | |
 | P5.2 | Server `POST /api/sync` (`lib/sync/apply-ops.ts`) | P5.1, P3.2 | todo | | |
@@ -116,6 +116,16 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-21 — Stage 3 (P4.1–P4.3)
+- Changed:
+  - P4.1: `contracts/golden/inputs/{quantity,price,pricing,resolver}.inputs.json`, `scripts/golden/export.ts`, 5 generated golden files in `contracts/golden/`, `golden:update` & `golden:check` scripts in `package.json` (`golden:check` appended to `test:all`).
+  - P4.2/P4.3: pure Kotlin ports in `:core:domain` (`QuantityParser.kt`, `PriceParser.kt`, `Pricing.kt`, `ItemResolver.kt`) with JS `floor(x + 0.5)` rounding, `Number.EPSILON`, and whole-string trigram padding; `GoldenParityTest.kt` (JUnit 5 parameterized, 143 tests); `golden.dir` wired in `android/core/domain/build.gradle.kts`.
+- Ran:
+  - Mutation check: temporarily changed `Math.ceil` → `Math.floor` in `lib/billing/pricing.ts` → `pnpm golden:check` exited 1 (`drift detected in contracts/golden/pricing.golden.json`) and after regenerating, `:core:domain:test` exited 1 (`143 tests completed, 2 failed`: `loose_weight|0.5|"kg"|115`, `loose_weight|0.25|"kg"|115`). Reverted and restored.
+  - Final `pnpm test:all` (blanked env) and `.\gradlew.bat :core:domain:test test assembleDebug`: see commit follow-up output.
+- Open checkpoints: P1.6 (live Gemini voice test on emulator), P1.7 (release keystore), P2.6/P3.6 (physical phone/tablet when ready), P5.0 (offline sync policy approval).
+- Next: P1.6 emulator voice test, then P5.0 policy decision when ready for offline sync.
 
 ### 2026-12-21 — Stage 0–2 (P2.3–P2.5, P3.1–P3.5)
 - Changed:

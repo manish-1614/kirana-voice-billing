@@ -1,0 +1,25 @@
+{
+  "inferSellingMode": [
+    { "unit": "kg", "category": "Staples" },
+    { "unit": "kg", "category": "Oils" },
+    { "unit": "litre", "category": "Oils" },
+    { "unit": "litre", "category": "General" },
+    { "unit": "packet", "category": "Beverages" },
+    { "unit": "piece", "category": "General" },
+    { "unit": " KG " }
+  ],
+  "calculateLineTotal": [
+    { "sellingMode": "loose_weight", "unit": "kg", "quantity": 0.5, "unitPrice": 115, "isPriceOverride": false },
+    { "sellingMode": "loose_weight", "unit": "kg", "quantity": 0.25, "unitPrice": 115, "isPriceOverride": false },
+    { "sellingMode": "loose_weight", "unit": "kg", "quantity": 1, "unitPrice": 115, "isPriceOverride": false },
+    { "sellingMode": "loose_weight", "unit": "kg", "quantity": 0.5, "unitPrice": 70, "isPriceOverride": true },
+    { "sellingMode": "loose_weight", "unit": "kg", "quantity": 1.5, "unitPrice": 44, "isPriceOverride": false },
+    { "sellingMode": "fixed_unit", "unit": "packet", "quantity": 2, "unitPrice": 14, "isPriceOverride": false },
+    { "sellingMode": "fixed_unit", "unit": "piece", "quantity": 3, "unitPrice": 10, "isPriceOverride": false },
+    { "sellingMode": "fixed_unit", "unit": "litre", "quantity": 0.5, "unitPrice": 145, "isPriceOverride": false },
+    { "sellingMode": "fixed_unit", "unit": "packet", "quantity": 1, "unitPrice": 0, "isPriceOverride": true },
+    { "sellingMode": "loose_weight", "unit": "g", "quantity": 500, "unitPrice": 44, "isPriceOverride": false },
+    { "sellingMode": "loose_weight", "unit": "kg", "quantity": 0, "unitPrice": 44, "isPriceOverride": false },
+    { "sellingMode": "fixed_unit", "unit": "packet", "quantity": 1, "unitPrice": -5, "isPriceOverride": false }
+  ]
+}

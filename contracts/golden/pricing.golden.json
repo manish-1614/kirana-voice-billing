@@ -1,0 +1,186 @@
+{
+  "inferSellingMode": [
+    {
+      "input": {
+        "unit": "kg",
+        "category": "Staples"
+      },
+      "output": "loose_weight"
+    },
+    {
+      "input": {
+        "unit": "kg",
+        "category": "Oils"
+      },
+      "output": "fixed_unit"
+    },
+    {
+      "input": {
+        "unit": "litre",
+        "category": "Oils"
+      },
+      "output": "fixed_unit"
+    },
+    {
+      "input": {
+        "unit": "litre",
+        "category": "General"
+      },
+      "output": "fixed_unit"
+    },
+    {
+      "input": {
+        "unit": "packet",
+        "category": "Beverages"
+      },
+      "output": "fixed_unit"
+    },
+    {
+      "input": {
+        "unit": "piece",
+        "category": "General"
+      },
+      "output": "fixed_unit"
+    },
+    {
+      "input": {
+        "unit": " KG "
+      },
+      "output": "loose_weight"
+    }
+  ],
+  "calculateLineTotal": [
+    {
+      "input": {
+        "sellingMode": "loose_weight",
+        "unit": "kg",
+        "quantity": 0.5,
+        "unitPrice": 115,
+        "isPriceOverride": false
+      },
+      "ok": true,
+      "output": 58
+    },
+    {
+      "input": {
+        "sellingMode": "loose_weight",
+        "unit": "kg",
+        "quantity": 0.25,
+        "unitPrice": 115,
+        "isPriceOverride": false
+      },
+      "ok": true,
+      "output": 29
+    },
+    {
+      "input": {
+        "sellingMode": "loose_weight",
+        "unit": "kg",
+        "quantity": 1,
+        "unitPrice": 115,
+        "isPriceOverride": false
+      },
+      "ok": true,
+      "output": 115
+    },
+    {
+      "input": {
+        "sellingMode": "loose_weight",
+        "unit": "kg",
+        "quantity": 0.5,
+        "unitPrice": 70,
+        "isPriceOverride": true
+      },
+      "ok": true,
+      "output": 35
+    },
+    {
+      "input": {
+        "sellingMode": "loose_weight",
+        "unit": "kg",
+        "quantity": 1.5,
+        "unitPrice": 44,
+        "isPriceOverride": false
+      },
+      "ok": true,
+      "output": 66
+    },
+    {
+      "input": {
+        "sellingMode": "fixed_unit",
+        "unit": "packet",
+        "quantity": 2,
+        "unitPrice": 14,
+        "isPriceOverride": false
+      },
+      "ok": true,
+      "output": 28
+    },
+    {
+      "input": {
+        "sellingMode": "fixed_unit",
+        "unit": "piece",
+        "quantity": 3,
+        "unitPrice": 10,
+        "isPriceOverride": false
+      },
+      "ok": true,
+      "output": 30
+    },
+    {
+      "input": {
+        "sellingMode": "fixed_unit",
+        "unit": "litre",
+        "quantity": 0.5,
+        "unitPrice": 145,
+        "isPriceOverride": false
+      },
+      "ok": true,
+      "output": 72.5
+    },
+    {
+      "input": {
+        "sellingMode": "fixed_unit",
+        "unit": "packet",
+        "quantity": 1,
+        "unitPrice": 0,
+        "isPriceOverride": true
+      },
+      "ok": true,
+      "output": 0
+    },
+    {
+      "input": {
+        "sellingMode": "loose_weight",
+        "unit": "g",
+        "quantity": 500,
+        "unitPrice": 44,
+        "isPriceOverride": false
+      },
+      "ok": false,
+      "error": "Selling mode 'loose_weight' requires 'kg' unit basis. Received: 'g'."
+    },
+    {
+      "input": {
+        "sellingMode": "loose_weight",
+        "unit": "kg",
+        "quantity": 0,
+        "unitPrice": 44,
+        "isPriceOverride": false
+      },
+      "ok": false,
+      "error": "Invalid quantity: 0. Quantity must be positive."
+    },
+    {
+      "input": {
+        "sellingMode": "fixed_unit",
+        "unit": "packet",
+        "quantity": 1,
+        "unitPrice": -5,
+        "isPriceOverride": false
+      },
+      "ok": false,
+      "error": "Invalid price: -5. Price must be non-negative."
+    }
+  ]
+}

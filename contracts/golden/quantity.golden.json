@@ -1,0 +1,814 @@
+[
+  {
+    "input": {
+      "rawText": "1 kg",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 1,
+      "targetUnit": "kg",
+      "spokenLabel": "1 kg",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "2 kilo",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 2,
+      "targetUnit": "kg",
+      "spokenLabel": "2 kilo",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "aadha kilo",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.5,
+      "targetUnit": "kg",
+      "spokenLabel": "aadha kilo",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "adha kilo",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.5,
+      "targetUnit": "kg",
+      "spokenLabel": "adha kilo",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "half kg",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.5,
+      "targetUnit": "kg",
+      "spokenLabel": "half kg",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "1 paav",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.25,
+      "targetUnit": "kg",
+      "spokenLabel": "1 paav",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "paav",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.25,
+      "targetUnit": "kg",
+      "spokenLabel": "paav",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "2 paav",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.5,
+      "targetUnit": "kg",
+      "spokenLabel": "2 paav",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "teen paav",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.75,
+      "targetUnit": "kg",
+      "spokenLabel": "teen paav",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "1 paav",
+      "unit": "g"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 250,
+      "targetUnit": "g",
+      "spokenLabel": "1 paav",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "dhai sau gram",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.25,
+      "targetUnit": "kg",
+      "spokenLabel": "dhai sau gram",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "dhai-sau gram",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.25,
+      "targetUnit": "kg",
+      "spokenLabel": "dhai-sau gram",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "dedh sau gram",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.15,
+      "targetUnit": "kg",
+      "spokenLabel": "dedh sau gram",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "paanch sau gram",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.5,
+      "targetUnit": "kg",
+      "spokenLabel": "paanch sau gram",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "char sau gram",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.4,
+      "targetUnit": "kg",
+      "spokenLabel": "char sau gram",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "teen sau gram",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.3,
+      "targetUnit": "kg",
+      "spokenLabel": "teen sau gram",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "do sau gram",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.2,
+      "targetUnit": "kg",
+      "spokenLabel": "do sau gram",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "sau gram",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.1,
+      "targetUnit": "kg",
+      "spokenLabel": "sau gram",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "500 gm",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.5,
+      "targetUnit": "kg",
+      "spokenLabel": "500 gm",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "250 g",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.25,
+      "targetUnit": "kg",
+      "spokenLabel": "250 g",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "500 gm",
+      "unit": "g"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 500,
+      "targetUnit": "g",
+      "spokenLabel": "500 gm",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "paun kilo",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.75,
+      "targetUnit": "kg",
+      "spokenLabel": "paun kilo",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "pauna kilo",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.75,
+      "targetUnit": "kg",
+      "spokenLabel": "pauna kilo",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "dedh kilo",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 1.5,
+      "targetUnit": "kg",
+      "spokenLabel": "dedh kilo",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "derh kilo",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 1.5,
+      "targetUnit": "kg",
+      "spokenLabel": "derh kilo",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "dhai kilo",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 2.5,
+      "targetUnit": "kg",
+      "spokenLabel": "dhai kilo",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "sawa kilo",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 1.25,
+      "targetUnit": "kg",
+      "spokenLabel": "sawa kilo",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "sawa do kilo",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 2.25,
+      "targetUnit": "kg",
+      "spokenLabel": "sawa do kilo",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "sadhe teen kilo",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 3.5,
+      "targetUnit": "kg",
+      "spokenLabel": "sadhe teen kilo",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "paune do kilo",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 1.75,
+      "targetUnit": "kg",
+      "spokenLabel": "paune do kilo",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "dedh kilo",
+      "unit": "g"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 1500,
+      "targetUnit": "g",
+      "spokenLabel": "dedh kilo",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "500 ml",
+      "unit": "litre"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.5,
+      "targetUnit": "litre",
+      "spokenLabel": "500 ml",
+      "category": "liquid"
+    }
+  },
+  {
+    "input": {
+      "rawText": "250 ml",
+      "unit": "litre"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.25,
+      "targetUnit": "litre",
+      "spokenLabel": "250 ml",
+      "category": "liquid"
+    }
+  },
+  {
+    "input": {
+      "rawText": "aadha litre",
+      "unit": "litre"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 0.5,
+      "targetUnit": "litre",
+      "spokenLabel": "aadha litre",
+      "category": "liquid"
+    }
+  },
+  {
+    "input": {
+      "rawText": "2 liter",
+      "unit": "litre"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 2,
+      "targetUnit": "litre",
+      "spokenLabel": "2 liter",
+      "category": "liquid"
+    }
+  },
+  {
+    "input": {
+      "rawText": "litre",
+      "unit": "litre"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 1,
+      "targetUnit": "litre",
+      "spokenLabel": "litre",
+      "category": "liquid"
+    }
+  },
+  {
+    "input": {
+      "rawText": "1 darjan",
+      "unit": "piece"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 12,
+      "targetUnit": "piece",
+      "spokenLabel": "1 darjan",
+      "category": "count"
+    }
+  },
+  {
+    "input": {
+      "rawText": "aadha darjan",
+      "unit": "piece"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 6,
+      "targetUnit": "piece",
+      "spokenLabel": "aadha darjan",
+      "category": "count"
+    }
+  },
+  {
+    "input": {
+      "rawText": "2 dozen",
+      "unit": "piece"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 24,
+      "targetUnit": "piece",
+      "spokenLabel": "2 dozen",
+      "category": "count"
+    }
+  },
+  {
+    "input": {
+      "rawText": "darjan",
+      "unit": "piece"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 12,
+      "targetUnit": "piece",
+      "spokenLabel": "darjan",
+      "category": "count"
+    }
+  },
+  {
+    "input": {
+      "rawText": "2 packet",
+      "unit": "packet"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 2,
+      "targetUnit": "packet",
+      "spokenLabel": "2 packet",
+      "category": "count"
+    }
+  },
+  {
+    "input": {
+      "rawText": "5 piece",
+      "unit": "piece"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 5,
+      "targetUnit": "piece",
+      "spokenLabel": "5 piece",
+      "category": "count"
+    }
+  },
+  {
+    "input": {
+      "rawText": "kilo",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 1,
+      "targetUnit": "kg",
+      "spokenLabel": "kilo",
+      "category": "weight"
+    }
+  },
+  {
+    "input": {
+      "rawText": "packet",
+      "unit": "packet"
+    },
+    "output": {
+      "valid": true,
+      "normalizedQuantity": 1,
+      "targetUnit": "packet",
+      "spokenLabel": "packet",
+      "category": "count"
+    }
+  },
+  {
+    "input": {
+      "rawText": "aadha kilo",
+      "unit": "packet"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "packet",
+      "spokenLabel": "aadha kilo",
+      "category": "weight",
+      "error": "UNIT_MISMATCH",
+      "errorMessage": "Unit mismatch: Spoken quantity \"aadha kilo\" is for weight, but item is sold in packet (count)."
+    }
+  },
+  {
+    "input": {
+      "rawText": "2 packet",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "kg",
+      "spokenLabel": "2 packet",
+      "category": "count",
+      "error": "UNIT_MISMATCH",
+      "errorMessage": "Unit mismatch: Spoken quantity \"2 packet\" is for count, but item is sold in kg (weight)."
+    }
+  },
+  {
+    "input": {
+      "rawText": "500 ml",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "kg",
+      "spokenLabel": "500 ml",
+      "category": "liquid",
+      "error": "UNIT_MISMATCH",
+      "errorMessage": "Unit mismatch: Spoken quantity \"500 ml\" is for liquid, but item is sold in kg (weight)."
+    }
+  },
+  {
+    "input": {
+      "rawText": "1 darjan",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "kg",
+      "spokenLabel": "1 darjan",
+      "category": "count",
+      "error": "UNIT_MISMATCH",
+      "errorMessage": "Unit mismatch: Spoken quantity \"1 darjan\" is for count, but item is sold in kg (weight)."
+    }
+  },
+  {
+    "input": {
+      "rawText": "1 paav",
+      "unit": "litre"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "litre",
+      "spokenLabel": "1 paav",
+      "category": "weight",
+      "error": "UNIT_MISMATCH",
+      "errorMessage": "Unit mismatch: Spoken quantity \"1 paav\" is for weight, but item is sold in litre (liquid)."
+    }
+  },
+  {
+    "input": {
+      "rawText": "0 kilo",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "kg",
+      "spokenLabel": "0 kilo",
+      "category": "weight",
+      "error": "NON_POSITIVE_QUANTITY",
+      "errorMessage": "Quantity must be greater than zero. Received: \"0 kilo\""
+    }
+  },
+  {
+    "input": {
+      "rawText": "-1 kg",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "kg",
+      "spokenLabel": "-1 kg",
+      "category": "weight",
+      "error": "NON_POSITIVE_QUANTITY",
+      "errorMessage": "Quantity must be greater than zero. Received: \"-1 kg\""
+    }
+  },
+  {
+    "input": {
+      "rawText": "-2.5 kg",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "kg",
+      "spokenLabel": "-2.5 kg",
+      "category": "weight",
+      "error": "NON_POSITIVE_QUANTITY",
+      "errorMessage": "Quantity must be greater than zero. Received: \"-2.5 kg\""
+    }
+  },
+  {
+    "input": {
+      "rawText": "shunya packet",
+      "unit": "packet"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "packet",
+      "spokenLabel": "shunya packet",
+      "category": "count",
+      "error": "NON_POSITIVE_QUANTITY",
+      "errorMessage": "Quantity must be greater than zero. Received: \"shunya packet\""
+    }
+  },
+  {
+    "input": {
+      "rawText": "0 paav",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "kg",
+      "spokenLabel": "0 paav",
+      "category": "weight",
+      "error": "NON_POSITIVE_QUANTITY",
+      "errorMessage": "Quantity must be greater than zero. Received: \"0 paav\""
+    }
+  },
+  {
+    "input": {
+      "rawText": "",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "kg",
+      "spokenLabel": "",
+      "category": "weight",
+      "error": "EMPTY_QUANTITY",
+      "errorMessage": "Quantity phrase cannot be empty"
+    }
+  },
+  {
+    "input": {
+      "rawText": "   ",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "kg",
+      "spokenLabel": "   ",
+      "category": "weight",
+      "error": "EMPTY_QUANTITY",
+      "errorMessage": "Quantity phrase cannot be empty"
+    }
+  },
+  {
+    "input": {
+      "rawText": "thoda sa",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "kg",
+      "spokenLabel": "thoda sa",
+      "category": "weight",
+      "error": "UNRECOGNIZED_QUANTITY",
+      "errorMessage": "Could not recognize quantity from \"thoda sa\""
+    }
+  },
+  {
+    "input": {
+      "rawText": "xyz paav",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "kg",
+      "spokenLabel": "xyz paav",
+      "category": "weight",
+      "error": "UNRECOGNIZED_QUANTITY",
+      "errorMessage": "Could not recognize paav multiplier in \"xyz paav\""
+    }
+  },
+  {
+    "input": {
+      "rawText": "abc ml",
+      "unit": "litre"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "litre",
+      "spokenLabel": "abc ml",
+      "category": "liquid",
+      "error": "UNRECOGNIZED_QUANTITY",
+      "errorMessage": "Invalid ml quantity in \"abc ml\""
+    }
+  },
+  {
+    "input": {
+      "rawText": "0.0001 kg",
+      "unit": "kg"
+    },
+    "output": {
+      "valid": false,
+      "normalizedQuantity": 0,
+      "targetUnit": "kg",
+      "spokenLabel": "0.0001 kg",
+      "category": "weight",
+      "error": "NON_POSITIVE_QUANTITY",
+      "errorMessage": "Quantity is below minimum supported precision (0.001) or non-positive: \"0.0001 kg\""
+    }
+  }
+]

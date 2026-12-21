@@ -1,0 +1,290 @@
+[
+  {
+    "input": 70,
+    "output": {
+      "valid": true,
+      "price": 70,
+      "raw": 70
+    }
+  },
+  {
+    "input": 35.5,
+    "output": {
+      "valid": true,
+      "price": 35.5,
+      "raw": 35.5
+    }
+  },
+  {
+    "input": 0,
+    "output": {
+      "valid": false,
+      "raw": 0,
+      "error": "Price must be greater than zero"
+    }
+  },
+  {
+    "input": -10,
+    "output": {
+      "valid": false,
+      "raw": -10,
+      "error": "Price must be greater than zero"
+    }
+  },
+  {
+    "input": "70",
+    "output": {
+      "valid": true,
+      "price": 70,
+      "raw": "70"
+    }
+  },
+  {
+    "input": "35.50",
+    "output": {
+      "valid": true,
+      "price": 35.5,
+      "raw": "35.50"
+    }
+  },
+  {
+    "input": "₹ 70",
+    "output": {
+      "valid": true,
+      "price": 70,
+      "raw": "₹ 70"
+    }
+  },
+  {
+    "input": "70 rupaye me lagao",
+    "output": {
+      "valid": true,
+      "price": 70,
+      "raw": "70 rupaye me lagao"
+    }
+  },
+  {
+    "input": "rate 35",
+    "output": {
+      "valid": true,
+      "price": 35,
+      "raw": "rate 35"
+    }
+  },
+  {
+    "input": "bhav 75",
+    "output": {
+      "valid": true,
+      "price": 75,
+      "raw": "bhav 75"
+    }
+  },
+  {
+    "input": "nabbe",
+    "output": {
+      "valid": true,
+      "price": 90,
+      "raw": "nabbe"
+    }
+  },
+  {
+    "input": "nabbe rupaye",
+    "output": {
+      "valid": true,
+      "price": 90,
+      "raw": "nabbe rupaye"
+    }
+  },
+  {
+    "input": "unyasi",
+    "output": {
+      "valid": true,
+      "price": 79,
+      "raw": "unyasi"
+    }
+  },
+  {
+    "input": "navasi",
+    "output": {
+      "valid": true,
+      "price": 89,
+      "raw": "navasi"
+    }
+  },
+  {
+    "input": "gyarah",
+    "output": {
+      "valid": true,
+      "price": 11,
+      "raw": "gyarah"
+    }
+  },
+  {
+    "input": "terah",
+    "output": {
+      "valid": true,
+      "price": 13,
+      "raw": "terah"
+    }
+  },
+  {
+    "input": "pachpan",
+    "output": {
+      "valid": true,
+      "price": 55,
+      "raw": "pachpan"
+    }
+  },
+  {
+    "input": "ek sau bees",
+    "output": {
+      "valid": true,
+      "price": 120,
+      "raw": "ek sau bees"
+    }
+  },
+  {
+    "input": "do sau pachas",
+    "output": {
+      "valid": true,
+      "price": 250,
+      "raw": "do sau pachas"
+    }
+  },
+  {
+    "input": "dedh sau",
+    "output": {
+      "valid": true,
+      "price": 150,
+      "raw": "dedh sau"
+    }
+  },
+  {
+    "input": "dhai sau",
+    "output": {
+      "valid": true,
+      "price": 250,
+      "raw": "dhai sau"
+    }
+  },
+  {
+    "input": "sau",
+    "output": {
+      "valid": true,
+      "price": 100,
+      "raw": "sau"
+    }
+  },
+  {
+    "input": "hazaar",
+    "output": {
+      "valid": true,
+      "price": 1000,
+      "raw": "hazaar"
+    }
+  },
+  {
+    "input": "ten",
+    "output": {
+      "valid": true,
+      "price": 10,
+      "raw": "ten"
+    }
+  },
+  {
+    "input": "fourteen",
+    "output": {
+      "valid": true,
+      "price": 14,
+      "raw": "fourteen"
+    }
+  },
+  {
+    "input": "fifty-five",
+    "output": {
+      "valid": true,
+      "price": 55,
+      "raw": "fifty-five"
+    }
+  },
+  {
+    "input": "seventy five",
+    "output": {
+      "valid": true,
+      "price": 75,
+      "raw": "seventy five"
+    }
+  },
+  {
+    "input": "hundred",
+    "output": {
+      "valid": true,
+      "price": 100,
+      "raw": "hundred"
+    }
+  },
+  {
+    "input": "one hundred",
+    "output": {
+      "valid": true,
+      "price": 100,
+      "raw": "one hundred"
+    }
+  },
+  {
+    "input": "",
+    "output": {
+      "valid": false,
+      "raw": "",
+      "error": "Price input is empty"
+    }
+  },
+  {
+    "input": "   ",
+    "output": {
+      "valid": false,
+      "raw": "   ",
+      "error": "Price input is empty"
+    }
+  },
+  {
+    "input": "rupaye",
+    "output": {
+      "valid": false,
+      "raw": "rupaye",
+      "error": "Could not extract numeric price from \"rupaye\""
+    }
+  },
+  {
+    "input": "0",
+    "output": {
+      "valid": false,
+      "raw": "0",
+      "error": "Invalid numeric price: 0"
+    }
+  },
+  {
+    "input": "-25",
+    "output": {
+      "valid": true,
+      "price": 25,
+      "raw": "-25"
+    }
+  },
+  {
+    "input": "free me de do",
+    "output": {
+      "valid": false,
+      "raw": "free me de do",
+      "error": "Unsupported or unparseable price phrase: \"free me de do\""
+    }
+  },
+  {
+    "input": "kal dekhenge",
+    "output": {
+      "valid": false,
+      "raw": "kal dekhenge",
+      "error": "Unsupported or unparseable price phrase: \"kal dekhenge\""
+    }
+  }
+]

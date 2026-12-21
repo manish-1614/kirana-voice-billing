@@ -1,0 +1,161 @@
+{
+  "normalizeHinglish": [
+    {
+      "input": "Cheeni",
+      "output": "chini"
+    },
+    {
+      "input": "aata",
+      "output": "ata"
+    },
+    {
+      "input": "Aashirvaad Atta!!",
+      "output": "ashirvad ata"
+    },
+    {
+      "input": "moong   daal",
+      "output": "mung dal"
+    },
+    {
+      "input": "toor-dal",
+      "output": "turdal"
+    },
+    {
+      "input": "SHAKKAR",
+      "output": "shakar"
+    }
+  ],
+  "trigramSimilarity": [
+    {
+      "a": "chini",
+      "b": "cheeni",
+      "output": 0.3
+    },
+    {
+      "a": "atta",
+      "b": "aata",
+      "output": 0.25
+    },
+    {
+      "a": "sugar",
+      "b": "sugar",
+      "output": 1
+    },
+    {
+      "a": "",
+      "b": "sugar",
+      "output": 0
+    },
+    {
+      "a": "toor dal",
+      "b": "dal",
+      "output": 0.3
+    },
+    {
+      "a": "masoor dal",
+      "b": "masur dal",
+      "output": 0.5
+    },
+    {
+      "a": "abc",
+      "b": "xyz",
+      "output": 0
+    }
+  ],
+  "resolve": [
+    {
+      "query": "chini",
+      "status": "ok",
+      "itemId": "item-001",
+      "canonicalName": "Sugar (Chini)",
+      "similarity": 1,
+      "isExact": true,
+      "variantGroupId": null,
+      "candidateIds": null
+    },
+    {
+      "query": "cheeni",
+      "status": "ok",
+      "itemId": "item-001",
+      "canonicalName": "Sugar (Chini)",
+      "similarity": 1,
+      "isExact": true,
+      "variantGroupId": null,
+      "candidateIds": null
+    },
+    {
+      "query": "namak",
+      "status": "ok",
+      "itemId": "item-011",
+      "canonicalName": "Tata Salt 1kg",
+      "similarity": 1,
+      "isExact": true,
+      "variantGroupId": "vg-namak",
+      "candidateIds": null
+    },
+    {
+      "query": "usna chawal",
+      "status": "ok",
+      "itemId": "item-017",
+      "canonicalName": "Usna Chawal (Baba)",
+      "similarity": 1,
+      "isExact": true,
+      "variantGroupId": "vg-usna",
+      "candidateIds": null
+    },
+    {
+      "query": "baskathi",
+      "status": "ok",
+      "itemId": "item-027",
+      "canonicalName": "Usna Chawal (Baskathi)",
+      "similarity": 1,
+      "isExact": true,
+      "variantGroupId": "vg-usna",
+      "candidateIds": null
+    },
+    {
+      "query": "dal",
+      "status": "ambiguous",
+      "itemId": null,
+      "canonicalName": null,
+      "similarity": null,
+      "isExact": null,
+      "variantGroupId": null,
+      "candidateIds": [
+        "item-005",
+        "item-006",
+        "item-007"
+      ]
+    },
+    {
+      "query": "aata",
+      "status": "ok",
+      "itemId": "item-002",
+      "canonicalName": "Aashirvaad Atta",
+      "similarity": 1,
+      "isExact": true,
+      "variantGroupId": null,
+      "candidateIds": null
+    },
+    {
+      "query": "unknown_grocery_xyz",
+      "status": "not_found",
+      "itemId": null,
+      "canonicalName": null,
+      "similarity": null,
+      "isExact": null,
+      "variantGroupId": null,
+      "candidateIds": null
+    },
+    {
+      "query": "",
+      "status": "not_found",
+      "itemId": null,
+      "canonicalName": null,
+      "similarity": null,
+      "isExact": null,
+      "variantGroupId": null,
+      "candidateIds": null
+    }
+  ]
+}

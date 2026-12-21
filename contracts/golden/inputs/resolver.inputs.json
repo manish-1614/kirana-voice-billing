@@ -1,0 +1,30 @@
+{
+  "normalizeHinglish": [
+    "Cheeni",
+    "aata",
+    "Aashirvaad Atta!!",
+    "moong   daal",
+    "toor-dal",
+    "SHAKKAR"
+  ],
+  "trigramSimilarity": [
+    ["chini", "cheeni"],
+    ["atta", "aata"],
+    ["sugar", "sugar"],
+    ["", "sugar"],
+    ["toor dal", "dal"],
+    ["masoor dal", "masur dal"],
+    ["abc", "xyz"]
+  ],
+  "resolve": [
+    "chini",
+    "cheeni",
+    "namak",
+    "usna chawal",
+    "baskathi",
+    "dal",
+    "aata",
+    "unknown_grocery_xyz",
+    ""
+  ]
+}
