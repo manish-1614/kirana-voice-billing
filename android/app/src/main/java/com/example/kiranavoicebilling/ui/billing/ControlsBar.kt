@@ -1,14 +1,20 @@
 package com.example.kiranavoicebilling.ui.billing
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,22 +40,47 @@ fun ControlsBar(
     modifier: Modifier = Modifier,
 ) {
     var voiceText by remember { mutableStateOf("") }
+    val pillShape = RoundedCornerShape(10.dp)
+    val outlineStroke = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            OutlinedButton(enabled = !isFinalized && hasLines, onClick = onUndo) {
-                Text("Undo Last")
-            }
             if (isFinalized) {
-                Button(onClick = onReopen) { Text("Reopen Bill") }
+                Button(
+                    onClick = onReopen,
+                    shape = pillShape,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                ) { Text("Reopen Bill") }
             } else {
-                Button(enabled = hasLines, onClick = onFinalize) { Text("Finalize") }
+                Button(
+                    enabled = hasLines,
+                    onClick = onFinalize,
+                    shape = pillShape,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                ) { Text("Finalize") }
             }
-            OutlinedButton(onClick = onNewBill) { Text("New Bill") }
-            OutlinedButton(onClick = onHistory) { Text("Recent Bills") }
+            OutlinedButton(
+                enabled = !isFinalized && hasLines,
+                onClick = onUndo,
+                shape = pillShape,
+                border = outlineStroke,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            ) { Text("Undo") }
+            OutlinedButton(
+                onClick = onNewBill,
+                shape = pillShape,
+                border = outlineStroke,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            ) { Text("New Bill") }
+            OutlinedButton(
+                onClick = onHistory,
+                shape = pillShape,
+                border = outlineStroke,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            ) { Text("History") }
         }
 
         Row(
@@ -63,10 +94,20 @@ fun ControlsBar(
                 label = { Text(if (voiceOnline) "Type voice command" else "Voice offline") },
                 singleLine = true,
                 enabled = voiceOnline && !isFinalized,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                ),
                 modifier = Modifier.weight(1f),
             )
             OutlinedButton(
                 enabled = voiceOnline && !isFinalized && voiceText.isNotBlank(),
+                shape = RoundedCornerShape(12.dp),
+                border = outlineStroke,
+                modifier = Modifier.height(52.dp),
                 onClick = {
                     onSendUserText(voiceText.trim())
                     voiceText = ""

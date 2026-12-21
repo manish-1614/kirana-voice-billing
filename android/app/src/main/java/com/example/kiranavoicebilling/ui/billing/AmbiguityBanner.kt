@@ -1,6 +1,6 @@
 package com.example.kiranavoicebilling.ui.billing
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +13,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,14 +32,12 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.kiranavoicebilling.core.data.net.protocol.ServerMessage
 import com.example.kiranavoicebilling.core.domain.format.MoneyFormat
 
 /**
- * Ambiguity deferral banner (plan A11, P3.5).
+ * Ambiguity deferral banner (plan A11, P3.5) styled as warm saffron parchment.
  * Selecting a candidate NEVER submits automatically — operator must tap "Confirm & Add" (or Enter).
- * Supports hardware keyboard keys 1-9 for selection and Enter to confirm.
  */
 @Composable
 fun AmbiguityBanner(
@@ -50,12 +49,9 @@ fun AmbiguityBanner(
     var selectedId by remember(prompt.pendingId) { mutableStateOf<String?>(null) }
     LaunchedEffect(prompt.pendingId) { selectedId = null }
 
-    Column(
+    Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.tertiaryContainer)
-            .padding(12.dp)
             .focusable()
             .onPreviewKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -82,48 +78,68 @@ fun AmbiguityBanner(
                 false
             }
             .testTag("ambiguity_banner"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
     ) {
-        Text(
-            "Confirm item: \"${prompt.itemName ?: prompt.utteranceQuery.orEmpty()}\"" +
-                (prompt.quantityDisplay?.let { " ($it)" } ?: ""),
-            fontWeight = FontWeight.Bold,
-            fontSize = 15.sp,
-        )
-        prompt.candidates.forEachIndexed { idx, candidate ->
-            val cid = candidate.id
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = !cid.isNullOrBlank()) { selectedId = cid }
-                    .padding(vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(
-                    selected = cid != null && selectedId == cid,
-                    onClick = { if (!cid.isNullOrBlank()) selectedId = cid },
-                )
-                Column(Modifier.weight(1f)) {
-                    Text("${idx + 1}. ${candidate.canonicalName}", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    val priceText = candidate.currentPrice?.let { "${MoneyFormat.rupees(it)}/${candidate.unitType ?: ""}" } ?: ""
-                    if (priceText.isNotBlank()) Text(priceText, fontSize = 12.sp)
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                "Confirm item: \"${prompt.itemName ?: prompt.utteranceQuery.orEmpty()}\"" +
+                    (prompt.quantityDisplay?.let { " ($it)" } ?: ""),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+            prompt.candidates.forEachIndexed { idx, candidate ->
+                val cid = candidate.id
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = !cid.isNullOrBlank()) { selectedId = cid }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(
+                        selected = cid != null && selectedId == cid,
+                        onClick = { if (!cid.isNullOrBlank()) selectedId = cid },
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "${idx + 1}. ${candidate.canonicalName}",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                        val priceText = candidate.currentPrice?.let { "${MoneyFormat.rupees(it)}/${candidate.unitType ?: ""}" } ?: ""
+                        if (priceText.isNotBlank()) {
+                            Text(
+                                priceText,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                enabled = !selectedId.isNullOrBlank(),
-                onClick = { onConfirm(prompt.pendingId, selectedId!!) },
-                modifier = Modifier.testTag("confirm_pending_button"),
-            ) {
-                Text("Confirm & Add")
-            }
-            OutlinedButton(
-                onClick = { onDismiss(prompt.pendingId) },
-                modifier = Modifier.testTag("dismiss_pending_button"),
-            ) {
-                Text("Dismiss")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    enabled = !selectedId.isNullOrBlank(),
+                    shape = RoundedCornerShape(10.dp),
+                    onClick = { onConfirm(prompt.pendingId, selectedId!!) },
+                    modifier = Modifier.testTag("confirm_pending_button"),
+                ) {
+                    Text("Confirm & Add")
+                }
+                OutlinedButton(
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    onClick = { onDismiss(prompt.pendingId) },
+                    modifier = Modifier.testTag("dismiss_pending_button"),
+                ) {
+                    Text("Dismiss")
+                }
             }
         }
     }

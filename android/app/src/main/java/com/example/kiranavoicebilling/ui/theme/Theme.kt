@@ -1,58 +1,88 @@
 package com.example.kiranavoicebilling.ui.theme
 
-import android.app.Activity
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 
-private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
-)
-
-private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
+private val WheatLightColorScheme = lightColorScheme(
+    primary = WheatGoldDark,
     onPrimary = Color.White,
+    primaryContainer = HarvestGlow,
+    onPrimaryContainer = HarvestInk,
+    secondary = GrainAmber,
     onSecondary = Color.White,
+    secondaryContainer = SemolinaTint,
+    onSecondaryContainer = RoastedGrain,
+    tertiary = WheatGold,
     onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
+    tertiaryContainer = SaffronTint,
+    onTertiaryContainer = HarvestInk,
+    background = FlourIvory,
+    onBackground = RoastedGrain,
+    surface = ChaffCream,
+    onSurface = RoastedGrain,
+    surfaceVariant = SemolinaTint,
+    onSurfaceVariant = MilledBran,
+    outline = BranBorder,
+    outlineVariant = BranBorder,
+    error = ClayRed,
+    onError = Color.White,
 )
 
+private val WheatDarkColorScheme = darkColorScheme(
+    primary = DarkWheatPrimary,
+    onPrimary = DarkHuskBg,
+    primaryContainer = DarkWheatContainer,
+    onPrimaryContainer = DarkFlourInk,
+    secondary = WheatGold,
+    onSecondary = DarkHuskBg,
+    secondaryContainer = DarkHuskVariant,
+    onSecondaryContainer = DarkFlourInk,
+    tertiary = DarkWheatPrimary,
+    onTertiary = DarkHuskBg,
+    tertiaryContainer = DarkWheatContainer,
+    onTertiaryContainer = DarkFlourInk,
+    background = DarkHuskBg,
+    onBackground = DarkFlourInk,
+    surface = DarkHuskSurface,
+    onSurface = DarkFlourInk,
+    surfaceVariant = DarkHuskVariant,
+    onSurfaceVariant = DarkBranMuted,
+    outline = DarkBranBorder,
+    outlineVariant = DarkBranBorder,
+    error = Color(0xFFE07A6E),
+    onError = DarkHuskBg,
+)
+
+val WheatShapes = Shapes(
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(24.dp),
+)
+
+/**
+ * Custom Wheat Grain / Chakki-Fresh Atta theme. Dynamic wallpaper colors are disabled by default
+ * so the warm flour-and-grain identity stays authentic on Android 12+ devices.
+ */
 @Composable
 fun KiranaVoiceBillingTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
-    content: @Composable () -> Unit
+    dynamicColor: Boolean = false,
+    content: @Composable () -> Unit,
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
+    val colorScheme = if (darkTheme) WheatDarkColorScheme else WheatLightColorScheme
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = Typography,
-        content = content
+        typography = WheatTypography,
+        shapes = WheatShapes,
+        content = content,
     )
 }

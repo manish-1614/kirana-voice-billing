@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -31,6 +33,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
@@ -43,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -63,6 +68,13 @@ import com.example.kiranavoicebilling.ui.billing.BillTable
 import com.example.kiranavoicebilling.ui.billing.ControlsBar
 import com.example.kiranavoicebilling.ui.billing.CustomerNameField
 import com.example.kiranavoicebilling.ui.billing.ManualItemAdd
+import com.example.kiranavoicebilling.ui.theme.FieldSage
+import com.example.kiranavoicebilling.ui.theme.FieldSageTint
+import com.example.kiranavoicebilling.ui.theme.FlourGrainBackdrop
+import com.example.kiranavoicebilling.ui.theme.HoldPinkActive
+import com.example.kiranavoicebilling.ui.theme.HoldWaitingBlue
+import com.example.kiranavoicebilling.ui.theme.TurmericWarn
+import com.example.kiranavoicebilling.ui.theme.WheatStalkEmblem
 import com.example.kiranavoicebilling.voice.Connection
 import com.example.kiranavoicebilling.voice.VoiceUiState
 import kotlinx.coroutines.delay
@@ -76,38 +88,101 @@ fun PinScreen(
 ) {
     var pin by remember { mutableStateOf("") }
     var server by remember { mutableStateOf(defaultServerUrl) }
-    Column(
-        modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("Kirana Billing", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(24.dp))
-        OutlinedTextField(
-            value = pin,
-            onValueChange = { v -> pin = v.filter(Char::isDigit).take(8) },
-            label = { Text("Shop PIN") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = MaterialTheme.colorScheme.surface,
+        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+        focusedBorderColor = MaterialTheme.colorScheme.primary,
+        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+    )
+
+    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        FlourGrainBackdrop(
+            modifier = Modifier.fillMaxSize(),
+            dotColor = MaterialTheme.colorScheme.tertiary,
         )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = server,
-            onValueChange = { server = it },
-            label = { Text("Server address") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        )
-        if (error != null) {
-            Spacer(Modifier.height(8.dp))
-            Text(error, color = MaterialTheme.colorScheme.error)
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.size(84.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    WheatStalkEmblem(
+                        modifier = Modifier.size(46.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                "Kirana Billing",
+                style = MaterialTheme.typography.displaySmall,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Chakki-fresh voice counter",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(28.dp))
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    OutlinedTextField(
+                        value = pin,
+                        onValueChange = { v -> pin = v.filter(Char::isDigit).take(8) },
+                        label = { Text("Shop PIN") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = fieldColors,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = server,
+                        onValueChange = { server = it },
+                        label = { Text("Server address") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = fieldColors,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (error != null) {
+                        Text(
+                            error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Button(
+                        enabled = pin.length >= 4,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(50.dp),
+                        onClick = { onSubmit(pin, server.takeIf { it != defaultServerUrl }) },
+                    ) {
+                        Text("Connect to Counter", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
         }
-        Spacer(Modifier.height(16.dp))
-        Button(
-            enabled = pin.length >= 4,
-            onClick = { onSubmit(pin, server.takeIf { it != defaultServerUrl }) },
-        ) { Text("Connect") }
     }
 }
 
@@ -153,191 +228,265 @@ fun BillingScreen(
         }
     }
 
-    Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Header(
-            state = state,
-            micDevices = micDevices,
-            selectedMicKey = selectedMicKey,
-            onSelectMic = onSelectMic,
-            onOpenDebug = onOpenDebug,
+    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        FlourGrainBackdrop(
+            modifier = Modifier.fillMaxSize(),
+            dotColor = MaterialTheme.colorScheme.tertiary,
         )
-        if (state.updateRequired) {
-            Text(
-                "Update required for full voice support — manual billing still works.",
-                color = Color(0xFFEF6C00),
-                fontSize = 13.sp,
-                modifier = Modifier.padding(vertical = 4.dp),
+
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            Header(
+                state = state,
+                micDevices = micDevices,
+                selectedMicKey = selectedMicKey,
+                onSelectMic = onSelectMic,
+                onOpenDebug = onOpenDebug,
             )
-        }
-        HorizontalDivider()
 
-        val bannersContent: @Composable () -> Unit = {
-            state.pendingConfirmation?.let { prompt ->
-                Spacer(Modifier.height(6.dp))
-                AmbiguityBanner(
-                    prompt = prompt,
-                    onConfirm = onConfirmPending,
-                    onDismiss = onDismissPending,
-                )
+            if (state.updateRequired) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    border = BorderStroke(1.dp, TurmericWarn.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                ) {
+                    Text(
+                        "Update required for full voice support — manual billing still works.",
+                        color = TurmericWarn,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
-            if (state.micSilenced) {
-                Text(
-                    "Mic in use by another app / माइक दूसरे ऐप में है",
-                    color = MaterialTheme.colorScheme.error,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(vertical = 4.dp),
-                )
-            }
-            if (state.ptt.slow) {
-                Text(
-                    "Slow network - taking longer than expected / थोड़ा समय लग रहा है",
-                    color = Color(0xFFEF6C00),
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(vertical = 4.dp),
-                )
-            }
-            val note = notice?.let(::noticeText) ?: loadError ?: state.message
-            if (note != null) {
-                Text(
-                    note,
-                    color = MaterialTheme.colorScheme.error,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(vertical = 4.dp),
-                )
-            }
-        }
 
-        val subtotalRow: @Composable () -> Unit = {
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    if (isFinalized) "Total (Finalized)" else "Subtotal",
-                    fontSize = 19.sp,
-                )
-                Text(MoneyFormat.rupees(subtotal), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            val bannersContent: @Composable () -> Unit = {
+                state.pendingConfirmation?.let { prompt ->
+                    AmbiguityBanner(
+                        prompt = prompt,
+                        onConfirm = onConfirmPending,
+                        onDismiss = onDismissPending,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+                if (state.micSilenced) {
+                    NoticeStrip(
+                        text = "Mic in use by another app / माइक दूसरे ऐप में है",
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (state.ptt.slow) {
+                    NoticeStrip(
+                        text = "Slow network — taking longer / थोड़ा समय लग रहा है",
+                        tint = TurmericWarn,
+                    )
+                }
+                val note = notice?.let(::noticeText) ?: loadError ?: state.message
+                if (note != null) {
+                    NoticeStrip(text = note, tint = MaterialTheme.colorScheme.error)
+                }
             }
-        }
 
-        if (twoPane) {
-            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1.25f).fillMaxHeight().padding(top = 8.dp)) {
-                    state.session?.let { s ->
-                        CustomerNameField(
-                            sessionId = s.sessionId,
-                            initialName = s.customerName,
-                            enabled = !isFinalized,
-                            onSave = onSaveCustomerName,
+            val subtotalBand: @Composable () -> Unit = {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text(
+                                if (isFinalized) "FINALIZED TOTAL" else "CURRENT SUBTOTAL",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                letterSpacing = 0.9.sp,
+                            )
+                            Text(
+                                if (lines.size == 1) "1 item" else "${lines.size} items",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
+                            )
+                        }
+                        Text(
+                            MoneyFormat.rupees(subtotal),
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
-                        Spacer(Modifier.height(6.dp))
                     }
-                    bannersContent()
+                }
+            }
+
+            val ledgerCard: @Composable (Modifier) -> Unit = { mod ->
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = mod.fillMaxWidth(),
+                ) {
                     BillTable(
                         lines = lines,
                         editable = !isFinalized,
                         onLineClick = onLineClick,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxSize(),
                     )
-                    HorizontalDivider()
-                    subtotalRow()
-                }
-                VerticalDivider()
-                Column(
-                    Modifier.weight(1f).fillMaxHeight().padding(top = 8.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ManualItemAdd(
-                            enabled = !isFinalized && state.session != null,
-                            suggestions = suggestions,
-                            onQueryChange = onSuggestionQuery,
-                            onAdd = onManualAdd,
-                            onOpenNewItem = onOpenNewItem,
-                        )
-                        ControlsBar(
-                            isFinalized = isFinalized,
-                            hasLines = lines.isNotEmpty(),
-                            voiceOnline = voiceOnline,
-                            onUndo = onUndo,
-                            onFinalize = onFinalize,
-                            onReopen = onReopen,
-                            onNewBill = onNewBill,
-                            onHistory = onOpenHistory,
-                            onSendUserText = onSendUserText,
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                        if (state.connection == Connection.Failed || state.connection == Connection.Disconnected) {
-                            TextButton(onClick = onRetry) { Text("Reconnect") }
-                        }
-                        TalkButton(
-                            holding = state.holding,
-                            waiting = state.ptt.state == PttState.Tail || state.ptt.state == PttState.AwaitingResult,
-                            onPress = onPress,
-                            onRelease = onRelease,
-                            onPointerCancel = onPointerCancel,
-                        )
-                        Spacer(Modifier.height(12.dp))
-                    }
                 }
             }
-        } else {
-            Column(Modifier.weight(1f).fillMaxWidth()) {
-                bannersContent()
-                BillTable(
-                    lines = lines,
-                    editable = !isFinalized,
-                    onLineClick = onLineClick,
-                    modifier = Modifier.weight(1f),
-                )
-                HorizontalDivider()
-                state.session?.let { s ->
-                    Spacer(Modifier.height(4.dp))
-                    CustomerNameField(
-                        sessionId = s.sessionId,
-                        initialName = s.customerName,
-                        enabled = !isFinalized,
-                        onSave = onSaveCustomerName,
+
+            val talkDock: @Composable () -> Unit = {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (state.connection == Connection.Failed || state.connection == Connection.Disconnected) {
+                        TextButton(onClick = onRetry) { Text("Reconnect") }
+                    }
+                    TalkButton(
+                        holding = state.holding,
+                        waiting = state.ptt.state == PttState.Tail || state.ptt.state == PttState.AwaitingResult,
+                        onPress = onPress,
+                        onRelease = onRelease,
+                        onPointerCancel = onPointerCancel,
                     )
+                    Spacer(Modifier.height(10.dp))
                 }
-                Spacer(Modifier.height(4.dp))
-                ManualItemAdd(
-                    enabled = !isFinalized && state.session != null,
-                    suggestions = suggestions,
-                    onQueryChange = onSuggestionQuery,
-                    onAdd = onManualAdd,
-                    onOpenNewItem = onOpenNewItem,
-                )
-                Spacer(Modifier.height(4.dp))
-                ControlsBar(
-                    isFinalized = isFinalized,
-                    hasLines = lines.isNotEmpty(),
-                    voiceOnline = voiceOnline,
-                    onUndo = onUndo,
-                    onFinalize = onFinalize,
-                    onReopen = onReopen,
-                    onNewBill = onNewBill,
-                    onHistory = onOpenHistory,
-                    onSendUserText = onSendUserText,
-                )
-                subtotalRow()
-                if (state.connection == Connection.Failed || state.connection == Connection.Disconnected) {
-                    TextButton(onClick = onRetry, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                        Text("Reconnect")
+            }
+
+            if (twoPane) {
+                Row(
+                    Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Column(
+                        Modifier.weight(1.25f).fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        state.session?.let { s ->
+                            CustomerNameField(
+                                sessionId = s.sessionId,
+                                initialName = s.customerName,
+                                enabled = !isFinalized,
+                                onSave = onSaveCustomerName,
+                            )
+                        }
+                        bannersContent()
+                        ledgerCard(Modifier.weight(1f))
+                        subtotalBand()
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight(),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                ManualItemAdd(
+                                    enabled = !isFinalized && state.session != null,
+                                    suggestions = suggestions,
+                                    onQueryChange = onSuggestionQuery,
+                                    onAdd = onManualAdd,
+                                    onOpenNewItem = onOpenNewItem,
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                ControlsBar(
+                                    isFinalized = isFinalized,
+                                    hasLines = lines.isNotEmpty(),
+                                    voiceOnline = voiceOnline,
+                                    onUndo = onUndo,
+                                    onFinalize = onFinalize,
+                                    onReopen = onReopen,
+                                    onNewBill = onNewBill,
+                                    onHistory = onOpenHistory,
+                                    onSendUserText = onSendUserText,
+                                )
+                            }
+                        }
+                        talkDock()
                     }
                 }
-                TalkButton(
-                    holding = state.holding,
-                    waiting = state.ptt.state == PttState.Tail || state.ptt.state == PttState.AwaitingResult,
-                    onPress = onPress,
-                    onRelease = onRelease,
-                    onPointerCancel = onPointerCancel,
-                )
-                Spacer(Modifier.height(12.dp))
+            } else {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    bannersContent()
+                    ledgerCard(Modifier.weight(1f))
+                    subtotalBand()
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            state.session?.let { s ->
+                                CustomerNameField(
+                                    sessionId = s.sessionId,
+                                    initialName = s.customerName,
+                                    enabled = !isFinalized,
+                                    onSave = onSaveCustomerName,
+                                )
+                            }
+                            ManualItemAdd(
+                                enabled = !isFinalized && state.session != null,
+                                suggestions = suggestions,
+                                onQueryChange = onSuggestionQuery,
+                                onAdd = onManualAdd,
+                                onOpenNewItem = onOpenNewItem,
+                            )
+                            ControlsBar(
+                                isFinalized = isFinalized,
+                                hasLines = lines.isNotEmpty(),
+                                voiceOnline = voiceOnline,
+                                onUndo = onUndo,
+                                onFinalize = onFinalize,
+                                onReopen = onReopen,
+                                onNewBill = onNewBill,
+                                onHistory = onOpenHistory,
+                                onSendUserText = onSendUserText,
+                            )
+                        }
+                    }
+
+                    talkDock()
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun NoticeStrip(text: String, tint: Color) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = tint.copy(alpha = 0.1f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+    ) {
+        Text(
+            text,
+            color = tint,
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+        )
     }
 }
 
@@ -351,43 +500,102 @@ private fun Header(
 ) {
     var micMenuExpanded by remember { mutableStateOf(false) }
     val activeKey = selectedMicKey ?: MicInputDevice.DEFAULT_KEY
+    val isHealthy = state.connection == Connection.Connected && state.geminiConfigured
 
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            state.session?.let { "Bill #${it.customerNumber}" } ?: "No bill",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Pill(
-                when (state.connection) {
+        // Left: Wheat emblem + Serif bill heading
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.size(36.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    WheatStalkEmblem(
+                        modifier = Modifier.size(21.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            Column {
+                Text(
+                    state.session?.let { "Bill #${it.customerNumber}" } ?: "No bill",
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    state.session?.sessionDate ?: "Kirana Counter",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        // Right: status pill + Diag + top-right Mic dropdown (kept in original position)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StatusPill(
+                text = when (state.connection) {
                     Connection.Connected -> if (state.geminiConfigured) "Online" else "No voice"
-                    Connection.Connecting -> "Connecting"
-                    Connection.Reconnecting -> "Reconnecting"
+                    Connection.Connecting -> "Syncing"
+                    Connection.Reconnecting -> "Retry"
                     Connection.Failed -> "Offline"
                     Connection.Disconnected -> "Offline"
                 },
-                if (state.connection == Connection.Connected && state.geminiConfigured) Color(0xFF2E7D32) else Color(0xFF9E9E9E),
+                active = isHealthy,
             )
             if (state.voiceStatus != "idle" && state.voiceStatus != "ready") {
-                Pill(state.voiceStatus, Color(0xFF1565C0))
+                Text(
+                    state.voiceStatus,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(HoldWaitingBlue)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
             }
             TextButton(
                 onClick = onOpenDebug,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-            ) { Text("Diag", fontSize = 12.sp) }
+            ) {
+                Text(
+                    "Diag",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             Box {
-                OutlinedButton(
+                Surface(
                     onClick = { micMenuExpanded = true },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.height(32.dp).testTag("mic_picker_button"),
                 ) {
-                    Text("Mic ▾", fontSize = 12.sp)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                    ) {
+                        Text(
+                            "Mic ▾",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
                 DropdownMenu(
                     expanded = micMenuExpanded,
@@ -399,7 +607,9 @@ private fun Header(
                             text = {
                                 Text(
                                     if (selected) "✓ ${device.label}" else device.label,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    ),
                                 )
                             },
                             onClick = {
@@ -415,29 +625,42 @@ private fun Header(
 }
 
 @Composable
-private fun Pill(text: String, color: Color) {
-    Text(
-        text,
-        color = Color.White,
-        fontSize = 12.sp,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(color).padding(horizontal = 9.dp, vertical = 3.dp),
-    )
+private fun StatusPill(text: String, active: Boolean) {
+    val bg = if (active) FieldSageTint else MaterialTheme.colorScheme.surfaceVariant
+    val fg = if (active) FieldSage else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+    ) {
+        Box(
+            Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(fg),
+        )
+        Text(text, color = fg, style = MaterialTheme.typography.labelSmall)
+    }
 }
 
 private const val NOTICE_MS = 2_500L
 
 private fun noticeText(n: PttNotice): String = when (n) {
     PttNotice.HoldHint -> "Keep holding while you speak / दबाकर रखें"
-    PttNotice.VoiceOffline -> "Voice offline - type the item / आवाज़ बंद है"
+    PttNotice.VoiceOffline -> "Voice offline — type the item / आवाज़ बंद है"
     PttNotice.MicNotReady -> "Microphone is not ready"
-    PttNotice.SocketDropped -> "Connection lost - say it again / कनेक्शन टूट गया"
+    PttNotice.SocketDropped -> "Connection lost — say it again / कनेक्शन टूट गया"
     PttNotice.Timeout -> "Voice decoding timed out / आवाज़ डिकोड नहीं हो सकी. Please speak again."
     PttNotice.Interrupted -> "Cancelled"
 }
 
 /**
- * Hold-to-talk. Tracks the FIRST pointer only; a second finger is ignored. [onPress] returns false
- * when voice is not ready, in which case nothing starts and we just wait for the finger to lift.
+ * Hold-to-talk at bottom center. Tracks the FIRST pointer only; a second finger is ignored.
+ * Smoothly expands into a pink rounded-corner rectangle while held and returns to its original
+ * wheat-gold circle immediately upon release. The label stays static.
  */
 @Composable
 internal fun TalkButton(
@@ -447,12 +670,12 @@ internal fun TalkButton(
     onRelease: (Int) -> Unit,
     onPointerCancel: (Int) -> Unit,
 ) {
-    val targetWidth = if (holding) 232.dp else 104.dp
-    val targetHeight = if (holding) 76.dp else 104.dp
-    val targetCorner = if (holding) 20.dp else 52.dp
+    val targetWidth = if (holding) 232.dp else 96.dp
+    val targetHeight = if (holding) 74.dp else 96.dp
+    val targetCorner = if (holding) 20.dp else 48.dp
     val targetColor = when {
-        holding -> Color(0xFFEC407A) // Expanded pink rounded rectangle while held
-        waiting -> Color(0xFF1565C0)
+        holding -> HoldPinkActive
+        waiting -> HoldWaitingBlue
         else -> MaterialTheme.colorScheme.primary
     }
 
@@ -478,13 +701,27 @@ internal fun TalkButton(
     )
 
     Box(
-        Modifier.fillMaxWidth().height(112.dp),
+        Modifier.fillMaxWidth().height(108.dp),
         contentAlignment = Alignment.Center,
     ) {
+        // Subtle warm halo ring behind the button
+        if (!holding) {
+            Box(
+                Modifier
+                    .size(106.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
+            )
+        }
         Box(
             Modifier
                 .width(width)
                 .height(height)
+                .shadow(
+                    elevation = if (holding) 8.dp else 4.dp,
+                    shape = RoundedCornerShape(cornerRadius),
+                    clip = false,
+                )
                 .clip(RoundedCornerShape(cornerRadius))
                 .background(bgColor)
                 .testTag("talk_button")
@@ -508,14 +745,13 @@ internal fun TalkButton(
                                     }
                                     change.changedToUpIgnoreConsumed() -> {
                                         ended = true
-                                        // An up that someone else already consumed means the gesture was taken over.
                                         if (change.isConsumed) onPointerCancel(id) else onRelease(id)
                                     }
                                     else -> change.consume()
                                 }
                             }
                         } finally {
-                            if (!ended) onPointerCancel(id) // gesture coroutine cancelled (screen off, recomposition)
+                            if (!ended) onPointerCancel(id)
                         }
                     }
                 },
@@ -525,11 +761,13 @@ internal fun TalkButton(
                 when {
                     holding -> "Release"
                     waiting -> "..."
-                    else -> "Hold"
+                    else -> "HOLD"
                 },
                 color = Color.White,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp,
+                ),
             )
         }
     }
