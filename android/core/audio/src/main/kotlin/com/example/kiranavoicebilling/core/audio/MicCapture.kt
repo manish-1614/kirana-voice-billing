@@ -1,6 +1,7 @@
 package com.example.kiranavoicebilling.core.audio
 
 import android.annotation.SuppressLint
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -59,8 +60,17 @@ class MicCapture(
 
     @Volatile
     private var running = false
+    @Volatile
+    private var preferredDevice: AudioDeviceInfo? = null
     private var thread: Thread? = null
     private var record: AudioRecord? = null
+
+    /** Sets the preferred input microphone (null = system default). Applies immediately if recording. */
+    @Synchronized
+    fun setPreferredInputDevice(device: AudioDeviceInfo?) {
+        preferredDevice = device
+        record?.setPreferredDevice(device)
+    }
 
     @Synchronized
     @SuppressLint("MissingPermission") // permission is checked by the caller; SecurityException is handled below
@@ -94,6 +104,7 @@ class MicCapture(
             return
         }
         try {
+            preferredDevice?.let { rec.setPreferredDevice(it) }
             rec.startRecording()
         } catch (e: IllegalStateException) {
             rec.release()

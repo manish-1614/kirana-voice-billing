@@ -33,6 +33,8 @@ data class Settings(
     val audioSourceMode: AudioSourceMode = AudioSourceMode.VOICE_RECOGNITION,
     val warmMicMode: WarmMicMode = WarmMicMode.ALWAYS_FOREGROUND,
     val pinInQueryFallback: Boolean = false,
+    /** Stable key (`type:productName`) for preferred mic input; null or "default" = system default. */
+    val preferredMicKey: String? = null,
 )
 
 private val Context.settingsDataStore by preferencesDataStore(name = "kirana_settings")
@@ -95,6 +97,13 @@ class SettingsStore(
         context.settingsDataStore.edit { it[PIN_IN_QUERY] = enabled }
     }
 
+    suspend fun setPreferredMicKey(key: String?) {
+        context.settingsDataStore.edit {
+            if (key.isNullOrBlank() || key == "default") it.remove(PREFERRED_MIC_KEY)
+            else it[PREFERRED_MIC_KEY] = key
+        }
+    }
+
     private fun Preferences.toSettings(): Settings {
         val decrypted = this[PIN_ENC]?.let(pinCipher::decrypt)
         val pin = decrypted ?: this[PIN_LEGACY]
@@ -112,6 +121,7 @@ class SettingsStore(
             audioSourceMode = audioMode,
             warmMicMode = warmMode,
             pinInQueryFallback = this[PIN_IN_QUERY] ?: false,
+            preferredMicKey = this[PREFERRED_MIC_KEY],
         )
     }
 
@@ -124,5 +134,6 @@ class SettingsStore(
         val AUDIO_SOURCE = stringPreferencesKey("audio_source_mode")
         val WARM_MIC = stringPreferencesKey("warm_mic_mode")
         val PIN_IN_QUERY = booleanPreferencesKey("pin_in_query_fallback")
+        val PREFERRED_MIC_KEY = stringPreferencesKey("preferred_mic_key")
     }
 }

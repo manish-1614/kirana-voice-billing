@@ -2,6 +2,7 @@ package com.example.kiranavoicebilling
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.kiranavoicebilling.core.audio.MicInputDevice
 import com.example.kiranavoicebilling.core.data.db.CatalogItemEntity
 import com.example.kiranavoicebilling.core.data.net.ApiException
 import com.example.kiranavoicebilling.core.data.net.RegisterAndAddRequest
@@ -12,6 +13,7 @@ import com.example.kiranavoicebilling.core.data.prefs.Settings
 import com.example.kiranavoicebilling.core.data.prefs.WarmMicMode
 import com.example.kiranavoicebilling.core.domain.model.BillLine
 import com.example.kiranavoicebilling.voice.Connection
+import com.example.kiranavoicebilling.voice.MicDevicePicker
 import com.example.kiranavoicebilling.voice.NetworkWatcher
 import com.example.kiranavoicebilling.voice.VoiceController
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -73,6 +75,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private var micGranted = false
 
     private val network = NetworkWatcher(container.appContext) { voice.onNetworkAvailable() }
+    private val micPicker = MicDevicePicker(container.appContext)
+    val micDevices: StateFlow<List<MicInputDevice>> = micPicker.devices
 
     init {
         viewModelScope.launch { container.settings.migratePlaintextPinIfNeeded() }
@@ -80,6 +84,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             settings.collect { s ->
                 if (s != null) {
                     voice.updateSettings(s.audioSourceMode, s.warmMicMode, s.pinInQueryFallback)
+                    val dev = micPicker.findAudioDeviceByKey(s.preferredMicKey)
+                    voice.setPreferredInputDevice(dev, s.preferredMicKey ?: MicInputDevice.DEFAULT_KEY)
                 }
             }
         }
@@ -129,6 +135,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun onForeground(micPermissionGranted: Boolean) {
         foreground = true
         micGranted = micPermissionGranted
+        micPicker.start()
         network.start()
         viewModelScope.launch {
             connectIfReady()
@@ -143,8 +150,17 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun onBackground() {
         foreground = false
+        micPicker.stop()
         network.stop()
         voice.onAppBackground()
+    }
+
+    fun selectMicDevice(device: MicInputDevice) {
+        val info = micPicker.findAudioDeviceByKey(device.key)
+        voice.setPreferredInputDevice(info, device.label)
+        viewModelScope.launch {
+            container.settings.setPreferredMicKey(device.key.takeUnless { it == MicInputDevice.DEFAULT_KEY })
+        }
     }
 
     fun onMicPermissionResult(granted: Boolean) {

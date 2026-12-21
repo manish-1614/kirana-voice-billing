@@ -1,5 +1,10 @@
 package com.example.kiranavoicebilling.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -7,6 +12,7 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -15,12 +21,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,6 +52,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.kiranavoicebilling.core.audio.MicInputDevice
 import com.example.kiranavoicebilling.core.audio.PttNotice
 import com.example.kiranavoicebilling.core.audio.PttState
 import com.example.kiranavoicebilling.core.data.db.CatalogItemEntity
@@ -127,6 +137,9 @@ fun BillingScreen(
     onSaveCustomerName: (String) -> Unit,
     onConfirmPending: (pendingId: String, candidateId: String) -> Unit,
     onDismissPending: (pendingId: String) -> Unit,
+    micDevices: List<MicInputDevice> = listOf(MicInputDevice.SYSTEM_DEFAULT),
+    selectedMicKey: String? = null,
+    onSelectMic: (MicInputDevice) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val subtotal = lines.sumOf { it.lineTotal }
@@ -141,7 +154,13 @@ fun BillingScreen(
     }
 
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Header(state, onOpenDebug)
+        Header(
+            state = state,
+            micDevices = micDevices,
+            selectedMicKey = selectedMicKey,
+            onSelectMic = onSelectMic,
+            onOpenDebug = onOpenDebug,
+        )
         if (state.updateRequired) {
             Text(
                 "Update required for full voice support — manual billing still works.",
@@ -323,7 +342,16 @@ fun BillingScreen(
 }
 
 @Composable
-private fun Header(state: VoiceUiState, onOpenDebug: () -> Unit) {
+private fun Header(
+    state: VoiceUiState,
+    micDevices: List<MicInputDevice>,
+    selectedMicKey: String?,
+    onSelectMic: (MicInputDevice) -> Unit,
+    onOpenDebug: () -> Unit,
+) {
+    var micMenuExpanded by remember { mutableStateOf(false) }
+    val activeKey = selectedMicKey ?: MicInputDevice.DEFAULT_KEY
+
     Row(
         Modifier.fillMaxWidth().padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -331,10 +359,10 @@ private fun Header(state: VoiceUiState, onOpenDebug: () -> Unit) {
     ) {
         Text(
             state.session?.let { "Bill #${it.customerNumber}" } ?: "No bill",
-            fontSize = 24.sp,
+            fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Pill(
                 when (state.connection) {
                     Connection.Connected -> if (state.geminiConfigured) "Online" else "No voice"
@@ -348,7 +376,40 @@ private fun Header(state: VoiceUiState, onOpenDebug: () -> Unit) {
             if (state.voiceStatus != "idle" && state.voiceStatus != "ready") {
                 Pill(state.voiceStatus, Color(0xFF1565C0))
             }
-            TextButton(onClick = onOpenDebug) { Text("Diag") }
+            TextButton(
+                onClick = onOpenDebug,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+            ) { Text("Diag", fontSize = 12.sp) }
+
+            Box {
+                OutlinedButton(
+                    onClick = { micMenuExpanded = true },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.height(32.dp).testTag("mic_picker_button"),
+                ) {
+                    Text("Mic ▾", fontSize = 12.sp)
+                }
+                DropdownMenu(
+                    expanded = micMenuExpanded,
+                    onDismissRequest = { micMenuExpanded = false },
+                ) {
+                    micDevices.forEach { device ->
+                        val selected = device.key == activeKey
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (selected) "✓ ${device.label}" else device.label,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            },
+                            onClick = {
+                                micMenuExpanded = false
+                                onSelectMic(device)
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -386,18 +447,46 @@ internal fun TalkButton(
     onRelease: (Int) -> Unit,
     onPointerCancel: (Int) -> Unit,
 ) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    val targetWidth = if (holding) 232.dp else 104.dp
+    val targetHeight = if (holding) 76.dp else 104.dp
+    val targetCorner = if (holding) 20.dp else 52.dp
+    val targetColor = when {
+        holding -> Color(0xFFEC407A) // Expanded pink rounded rectangle while held
+        waiting -> Color(0xFF1565C0)
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    val width by animateDpAsState(
+        targetValue = targetWidth,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "talk_button_width",
+    )
+    val height by animateDpAsState(
+        targetValue = targetHeight,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "talk_button_height",
+    )
+    val cornerRadius by animateDpAsState(
+        targetValue = targetCorner,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "talk_button_corner",
+    )
+    val bgColor by animateColorAsState(
+        targetValue = targetColor,
+        animationSpec = tween(durationMillis = 150),
+        label = "talk_button_color",
+    )
+
+    Box(
+        Modifier.fillMaxWidth().height(112.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         Box(
             Modifier
-                .size(104.dp)
-                .clip(CircleShape)
-                .background(
-                    when {
-                        holding -> Color(0xFFC62828)
-                        waiting -> Color(0xFF1565C0)
-                        else -> MaterialTheme.colorScheme.primary
-                    },
-                )
+                .width(width)
+                .height(height)
+                .clip(RoundedCornerShape(cornerRadius))
+                .background(bgColor)
                 .testTag("talk_button")
                 .pointerInput(Unit) {
                     awaitEachGesture {

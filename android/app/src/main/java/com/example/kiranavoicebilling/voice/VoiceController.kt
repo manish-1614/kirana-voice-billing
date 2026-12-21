@@ -1,5 +1,6 @@
 package com.example.kiranavoicebilling.voice
 
+import android.media.AudioDeviceInfo
 import android.media.MediaRecorder
 import com.example.kiranavoicebilling.core.audio.Earcon
 import com.example.kiranavoicebilling.core.audio.MicCapture
@@ -295,6 +296,11 @@ class VoiceController(
     fun onNetworkAvailable() {
         logEvent("network available")
         link.onNetworkAvailable()
+    }
+
+    fun setPreferredInputDevice(device: AudioDeviceInfo?, label: String) {
+        mic.setPreferredInputDevice(device)
+        logEvent("mic input -> $label")
     }
 
     fun startMic() {

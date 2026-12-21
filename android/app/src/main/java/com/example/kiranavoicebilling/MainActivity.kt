@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
                 val voiceState by viewModel.voice.state.collectAsStateWithLifecycle()
                 val events by viewModel.voice.events.collectAsStateWithLifecycle()
                 val lines by viewModel.lines.collectAsStateWithLifecycle()
+                val micDevices by viewModel.micDevices.collectAsStateWithLifecycle()
                 val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
                 val editVariants by viewModel.editVariants.collectAsStateWithLifecycle()
                 val recentBills by viewModel.recentBills.collectAsStateWithLifecycle()
@@ -137,6 +138,9 @@ class MainActivity : ComponentActivity() {
                                 onSaveCustomerName = viewModel::updateCustomerName,
                                 onConfirmPending = viewModel::confirmPendingItem,
                                 onDismissPending = viewModel::dismissPendingItem,
+                                micDevices = micDevices,
+                                selectedMicKey = current.preferredMicKey,
+                                onSelectMic = viewModel::selectMicDevice,
                                 modifier = Modifier.padding(innerPadding),
                             )
 
