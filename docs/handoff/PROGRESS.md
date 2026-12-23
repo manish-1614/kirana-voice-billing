@@ -32,8 +32,8 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | P1.5 | Minimal UI: PIN, hold button, bill list, one Room entity | P1.3, P1.4 | done | `92e2834` | emulator smoke test passed (no voice); `0fa43d6` documents both session-items shapes |
 | P1.6 | [H] Emulator tracer run ("do kilo chini") | P1.5, P0.2 | todo | | needs Gemini key approval |
 | P1.7 | [H] Release keystore + signing config | P1.5 | todo | | one-way door |
-| P2.1 | `PttStateMachine` + gesture tests | P1.5 | todo | | |
-| P2.2 | Earcons (`AudioTrack` static) | P1.5 | todo | | batchable with P2.1 |
+| P2.1 | `PttStateMachine` + gesture tests | P1.5 | done | `3232c8b` | androidTest not run; see Q0.2 |
+| P2.2 | Earcons (`AudioTrack` static) | P1.5 | done | `3232c8b` | batchable with P2.1 |
 | P2.3 | `ConnectionManager` (backoff, rebind, 60-min cut, mic silenced) | P2.1 | done | `925b71f` | + API 26–30 `VibratorManager` fix & `ON_PAUSE` PTT cancel |
 | P2.4 | Keystore PIN, header auth, debug sheet, audio-source A/B | P2.3, P0.4 | done | `925b71f` | `PinCipher` AES-GCM + `DebugSheet` + `VOICE_COMMUNICATION`+NS + 60s mic cooldown |
 | P2.5 | Server: Gemini `goAway`, session resumption, `VOICE_RECONNECTING` | P0.5 | done | `925b71f` | 22/22 bridge tests pass |
@@ -44,9 +44,9 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | P3.4 | `BillingScreen` core (adaptive; deterministic finalize/undo) | P3.3, P2.1 | done | `925b71f` | `WindowWidthSizeClass` phone/tablet layout |
 | P3.5 | Edit sheet, ambiguity banner, unknown item, history, customer name | P3.4 | done | `925b71f` | merge stays web-only; `AmbiguityBannerTest` compiled |
 | P3.6 | [H] Online counter script on phone + tablet | P3.5 | todo | | |
-| P4.1 | Golden fixtures + `scripts/golden/export.ts` + `golden:check` | P0.1 | done | *(this commit)* | 5 golden fixture files; appended to `test:all` |
-| P4.2 | Kotlin `parseSpokenQuantity` / `parsePricePhrase` | P4.1, P1.1 | done | *(this commit)* | JS `floor(x + 0.5)` + `Number.EPSILON` parity |
-| P4.3 | Kotlin pricing + resolver; mutation check | P4.2 | done | *(this commit)* | 143/143 domain tests; mutation failed both checks |
+| P4.1 | Golden fixtures + `scripts/golden/export.ts` + `golden:check` | P0.1 | done | `788bf25` | 5 golden fixture files; appended to `test:all` |
+| P4.2 | Kotlin `parseSpokenQuantity` / `parsePricePhrase` | P4.1, P1.1 | done | `788bf25` | JS `floor(x + 0.5)` + `Number.EPSILON` parity |
+| P4.3 | Kotlin pricing + resolver; mutation check | P4.2 | done | `788bf25` | 143/143 domain tests; mutation failed both checks |
 | P5.0 | [H] Approve offline sync policy + `O-n` tokens; amend GEMINI.md | P3.6, P4.3 | todo | | one-way door |
 | P5.1 | Migration `11_android_sync.sql` (disposable DB only) | P5.0 | todo | | |
 | P5.2 | Server `POST /api/sync` (`lib/sync/apply-ops.ts`) | P5.1, P3.2 | todo | | |
@@ -58,6 +58,37 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | P6.1 | Diagnostics: sync screen, telemetry CSV, crash file | P5.6 | todo | | |
 | P6.2 | [H] Apply migrations 10 + 11; deploy server | P6.1 | todo | | owner runs it |
 | P6.3 | [H] Field test (A/B, offline drills, full shift) | P6.2 | todo | | |
+
+## Stage Q task board
+
+| ID | Task | Deps | Status | Commit | Notes |
+|---|---|---|---|---|---|
+| Q0.1 | Bring PROGRESS.md in line with the code | — | todo | | reconciled in this commit; mark done with real hash in Q0.2 |
+| Q0.2 | Fresh baseline: all gates, and run the existing UI tests | Q0.1 | todo | | |
+| Q1.1 | `scripts/android-dev.ps1` helper for local bring-up | Q0.2 | todo | | |
+| Q1.2 | [H] Voice tracer on emulator (old P1.6) | Q1.1 | todo | | |
+| Q2.1 | B1: keyboard covers the bottom fields | Q0.2 | todo | | |
+| Q2.2 | B2 + B8: safe error handling in the ViewModel, cancel stale suggestions | Q0.2 | todo | | batchable with Q2.3 |
+| Q2.3 | B3: Sign out / change server, and validate the server address | Q0.2 | todo | | batchable with Q2.2 |
+| Q2.4 | B4: denied mic permission UX | Q0.2 | todo | | |
+| Q2.5 | B5 + B9: connection status, Reconnect button, offline explanations | Q0.2 | todo | | |
+| Q2.6 | B6: header fits narrow phones | Q0.2 | todo | | batchable with Q2.7 |
+| Q2.7 | B7: live mic meter in Diag | Q0.2 | todo | | batchable with Q2.6 |
+| Q3.1 | Compose UI tests for every control on BillingScreen | Q2.1–Q2.7 | todo | | |
+| Q3.2 | [H] Owner runs the manual test script (Appendix A) on the emulator | Q3.1, Q1.2 | todo | | |
+| Q4.1 | `staging` build type: optimized like release, debug-signed | Q3.1 | todo | | |
+| Q4.2 | Smoothness audit: recompositions, frame timing, list performance | Q4.1 | todo | | |
+| Q4.3 | Baseline Profile (optional; only if Q4.2 shows slow start or jank) | Q4.2 | todo | | |
+| Q5.1 | Docker image fixes (D1–D3) and a local image build | Q0.2 | todo | | |
+| Q5.2 | [H] Owner decisions: min-instances, region, Supabase plan | Q5.1 | todo | | |
+| Q5.3 | [H] Apply migration 10 to live Supabase | Q5.2 | todo | | |
+| Q5.4 | [H] Deploy to Cloud Run | Q5.3 | todo | | |
+| Q5.5 | Point the emulator at Cloud Run and smoke test | Q5.4 | todo | | |
+| Q6.1 | Release signing config read from user-level Gradle properties | Q4.1 | todo | | |
+| Q6.2 | [H] Create and back up the release keystore (old P1.7) | Q6.1 | todo | | |
+| Q6.3 | Signed release APK built and verified | Q6.2, Q5.4 | todo | | |
+| Q6.4 | [H] Install on the physical phone: voice check and counter script (old P2.6, P3.6) | Q6.3 | todo | | |
+| Q7 | Go/no-go for offline sync (P5.0) | Q6.4 | todo | | |
 
 ## Owner decisions log
 
@@ -118,6 +149,19 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-23 — Q0.1
+- Changed: Reconciled `docs/handoff/PROGRESS.md` with repo history (`P2.1`/`P2.2` → `3232c8b`, `P4.1`–`P4.3` → `788bf25`) and added the Stage Q task board on branch `android/quality`.
+- Not yet verified (per `QUALITY_AND_RELEASE_PLAN.md` §1.2):
+  - Voice end to end on Android (mic → server → Gemini → bill row) — never run (P1.6 is `todo`).
+  - Most of the billing screen against a live server (previous emulator check had no server listening on port 3000 and no `adb reverse`).
+  - `androidTest` UI tests (`TalkButtonGestureTest`, `AmbiguityBannerTest`) — compiled only, never run.
+  - Release build on any device — never installed; no keystore (P1.7) and `KIRANA_BASE_URL` unset.
+  - Server Docker image — never built or run.
+  - Physical phone — never tested.
+- Ran: `git log --oneline` on `PttStateMachine.kt` and `EarconSynth.kt` (`3232c8b`).
+- Open checkpoints: P1.6/Q1.2 (live Gemini voice test on emulator), P1.7/Q6.2 (release keystore).
+- Next: Q0.2 (fresh baseline across AND, UI, and WEB gates).
 
 ### 2026-12-21 — Stage 3 (P4.1–P4.3)
 - Changed:
