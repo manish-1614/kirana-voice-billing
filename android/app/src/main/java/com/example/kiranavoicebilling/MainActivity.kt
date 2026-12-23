@@ -1,8 +1,11 @@
 package com.example.kiranavoicebilling
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -44,7 +47,8 @@ class MainActivity : ComponentActivity() {
 
     private val micPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            viewModel.onMicPermissionResult(granted)
+            val rationale = if (granted) false else shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+            viewModel.onMicPermissionResult(granted, rationale)
         }
 
     private fun hasMicPermission() =
@@ -67,6 +71,7 @@ class MainActivity : ComponentActivity() {
                 val editVariants by viewModel.editVariants.collectAsStateWithLifecycle()
                 val recentBills by viewModel.recentBills.collectAsStateWithLifecycle()
                 val loadError by viewModel.loadError.collectAsStateWithLifecycle()
+                val micBlocked by viewModel.micBlockedNotice.collectAsStateWithLifecycle()
 
                 var showDebug by remember { mutableStateOf(false) }
                 var editingLine by remember { mutableStateOf<BillLine?>(null) }
@@ -104,11 +109,22 @@ class MainActivity : ComponentActivity() {
                                 twoPane = twoPane,
                                 onPress = { pointerId ->
                                     if (!hasMicPermission()) {
-                                        micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                                        if (viewModel.onHoldWithoutMicPermission()) {
+                                            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
                                         false
                                     } else {
                                         viewModel.press(pointerId)
                                     }
+                                },
+                                micBlocked = micBlocked,
+                                onOpenAppSettings = {
+                                    startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.fromParts("package", packageName, null),
+                                        ),
+                                    )
                                 },
                                 onRelease = viewModel::release,
                                 onPointerCancel = viewModel::pointerCancelled,

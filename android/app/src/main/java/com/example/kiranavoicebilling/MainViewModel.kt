@@ -14,6 +14,8 @@ import com.example.kiranavoicebilling.core.data.prefs.WarmMicMode
 import com.example.kiranavoicebilling.core.domain.model.BillLine
 import com.example.kiranavoicebilling.voice.Connection
 import com.example.kiranavoicebilling.voice.MicDevicePicker
+import com.example.kiranavoicebilling.voice.MicPermissionState
+import com.example.kiranavoicebilling.voice.MicPermissionTracker
 import com.example.kiranavoicebilling.voice.NetworkWatcher
 import com.example.kiranavoicebilling.voice.VoiceController
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -73,6 +75,13 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     private var foreground = false
     private var micGranted = false
+    private val micPermissionTracker = MicPermissionTracker()
+
+    private val _micPermissionState = MutableStateFlow(micPermissionTracker.state)
+    val micPermissionState: StateFlow<MicPermissionState> = _micPermissionState
+
+    private val _micBlockedNotice = MutableStateFlow(micPermissionTracker.blockedNoticeVisible)
+    val micBlockedNotice: StateFlow<Boolean> = _micBlockedNotice
 
     private val network = NetworkWatcher(container.appContext) { voice.onNetworkAvailable() }
     private val micPicker = MicDevicePicker(container.appContext)
@@ -135,6 +144,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun onForeground(micPermissionGranted: Boolean) {
         foreground = true
         micGranted = micPermissionGranted
+        micPermissionTracker.onForeground(micPermissionGranted)
+        syncMicPermissionFlows()
         micPicker.start()
         network.start()
         viewModelScope.launch {
@@ -163,9 +174,22 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun onMicPermissionResult(granted: Boolean) {
+    fun onMicPermissionResult(granted: Boolean, shouldShowRationale: Boolean = false) {
         micGranted = granted
+        micPermissionTracker.onPermissionResult(granted, shouldShowRationale)
+        syncMicPermissionFlows()
         if (granted && foreground) voice.startMic()
+    }
+
+    fun onHoldWithoutMicPermission(): Boolean {
+        val shouldLaunch = micPermissionTracker.onHoldWithoutPermission()
+        syncMicPermissionFlows()
+        return shouldLaunch
+    }
+
+    private fun syncMicPermissionFlows() {
+        _micPermissionState.value = micPermissionTracker.state
+        _micBlockedNotice.value = micPermissionTracker.blockedNoticeVisible
     }
 
     fun press(pointerId: Int): Boolean = voice.press(pointerId)

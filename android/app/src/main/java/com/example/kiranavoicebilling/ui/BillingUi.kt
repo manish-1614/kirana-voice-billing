@@ -215,6 +215,8 @@ fun BillingScreen(
     micDevices: List<MicInputDevice> = listOf(MicInputDevice.SYSTEM_DEFAULT),
     selectedMicKey: String? = null,
     onSelectMic: (MicInputDevice) -> Unit = {},
+    micBlocked: Boolean = false,
+    onOpenAppSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val subtotal = lines.sumOf { it.lineTotal }
@@ -266,6 +268,14 @@ fun BillingScreen(
                         onConfirm = onConfirmPending,
                         onDismiss = onDismissPending,
                         modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+                if (micBlocked) {
+                    NoticeStrip(
+                        text = "Microphone blocked. Allow it in Settings / माइक की अनुमति दें",
+                        tint = MaterialTheme.colorScheme.error,
+                        actionLabel = "Open settings",
+                        onAction = onOpenAppSettings,
                     )
                 }
                 if (state.micSilenced) {
@@ -474,19 +484,39 @@ fun BillingScreen(
 }
 
 @Composable
-private fun NoticeStrip(text: String, tint: Color) {
+private fun NoticeStrip(
+    text: String,
+    tint: Color,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = tint.copy(alpha = 0.1f),
         border = BorderStroke(1.dp, tint.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
     ) {
-        Text(
-            text,
-            color = tint,
-            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text,
+                color = tint,
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                modifier = Modifier.weight(1f),
+            )
+            if (actionLabel != null && onAction != null) {
+                TextButton(
+                    onClick = onAction,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.testTag("notice_action_button"),
+                ) {
+                    Text(actionLabel, color = tint, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
     }
 }
 

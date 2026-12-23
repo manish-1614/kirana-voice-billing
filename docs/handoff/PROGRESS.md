@@ -64,13 +64,13 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | ID | Task | Deps | Status | Commit | Notes |
 |---|---|---|---|---|---|
 | Q0.1 | Bring PROGRESS.md in line with the code | — | done | `460a36b` | |
-| Q0.2 | Fresh baseline: all gates, and run the existing UI tests | Q0.1 | done | pending | 227 unit, 6 androidTest, 24+1 WEB passed |
+| Q0.2 | Fresh baseline: all gates, and run the existing UI tests | Q0.1 | done | `3efa454` | 227 unit, 6 androidTest, 24+1 WEB passed |
 | Q1.1 | `scripts/android-dev.ps1` helper for local bring-up | Q0.2 | todo | | |
 | Q1.2 | [H] Voice tracer on emulator (old P1.6) | Q1.1 | todo | | |
 | Q2.1 | B1: keyboard covers the bottom fields | Q0.2 | todo | | |
 | Q2.2 | B2 + B8: safe error handling in the ViewModel, cancel stale suggestions | Q0.2 | todo | | batchable with Q2.3 |
 | Q2.3 | B3: Sign out / change server, and validate the server address | Q0.2 | todo | | batchable with Q2.2 |
-| Q2.4 | B4: denied mic permission UX | Q0.2 | todo | | |
+| Q2.4 | B4: denied mic permission UX | Q0.2 | done | pending | unit + UI tests + 4 emulator screenshots |
 | Q2.5 | B5 + B9: connection status, Reconnect button, offline explanations | Q0.2 | todo | | |
 | Q2.6 | B6: header fits narrow phones | Q0.2 | todo | | batchable with Q2.7 |
 | Q2.7 | B7: live mic meter in Diag | Q0.2 | todo | | batchable with Q2.6 |
@@ -149,6 +149,20 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-23 — Q2.4
+- Changed:
+  - Added `MicPermissionTracker` (`MicPermissionState`: `Granted`, `NotAsked`, `Denied`, `PermanentlyDenied`) in `android/app/src/main/java/com/example/kiranavoicebilling/voice/MicPermissionTracker.kt`.
+  - Wired `MainViewModel.kt`, `MainActivity.kt`, and `ui/BillingUi.kt` (`NoticeStrip` action button) so pressing `HOLD` when `PermanentlyDenied` does not re-launch the system prompt and shows `"Microphone blocked. Allow it in Settings / माइक की अनुमति दें"` with `"Open settings"` (`ACTION_APPLICATION_DETAILS_SETTINGS`). Returning via `ON_START` clears the strip once granted.
+  - Added `MicPermissionTrackerTest.kt` (unit test) and `MicBlockedNoticeTest.kt` (Compose UI test).
+- Before/after verification:
+  - Before fix: `compileDebugAndroidTestKotlin` failed on `MicBlockedNoticeTest.kt` (`No parameter with name 'micBlocked' found`), and emulator screenshot `docs/evidences/android/Q2.4/before-blocked-no-notice.png` showed no notice after denying twice and pressing `HOLD`.
+  - After fix: `docs/evidences/android/Q2.4/after-blocked-strip.png`, `docs/evidences/android/Q2.4/after-open-settings.png`, and `docs/evidences/android/Q2.4/after-granted-strip-gone.png` verified on `Virtual-Phone` (`emulator-5554`).
+- Ran:
+  - **AND** (`.\gradlew.bat test assembleDebug --rerun-tasks`): `BUILD SUCCESSFUL in 56s (129 actionable tasks: 129 executed)`. XML count: `228 tests, 0 failures, 0 skipped` across 19 suites (includes `MicPermissionTrackerTest`).
+  - **UI** (`.\gradlew.bat connectedDebugAndroidTest` in `task-205` on `Virtual-Phone(AVD) - 17`): `> Task :app:connectedDebugAndroidTest`, `BUILD SUCCESSFUL in 51s` (`7/7` tests passed in `TestRunner`: `AmbiguityBannerTest` 2/2, `MicBlockedNoticeTest` 1/1, `TalkButtonGestureTest` 4/4).
+- Open checkpoints: P1.6/Q1.2 (live Gemini voice test on emulator), P1.7/Q6.2 (release keystore).
+- Next: Q2.5 (B5 + B9: connection status, Reconnect button, offline explanations).
 
 ### 2026-12-23 — Q0.2
 - Changed: Recorded fresh baseline gate results in `docs/handoff/PROGRESS.md` (`Q0.1` hash `460a36b`).
