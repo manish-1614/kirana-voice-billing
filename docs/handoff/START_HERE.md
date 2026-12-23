@@ -16,6 +16,7 @@ This is the single entry point for the coding agent. Start Antigravity CLI (`agy
 | 8 | [`../cloud-run-release-checklist.md`](../cloud-run-release-checklist.md) | Deploy checklist (the owner runs it) | P6.2 |
 | 9 | [`../test-inventory.md`](../test-inventory.md) | Existing TS test suites | Before porting or extending tests |
 | 10 | [`QUALITY_AND_RELEASE_PLAN.md`](QUALITY_AND_RELEASE_PLAN.md) | **Stage Q (current):** audit findings, bug fixes, UI verification, smoothness, Cloud Run deploy, physical-phone release. Runs before P5. | **Every session from 2026-12-21 on.** Its §0 has the session prompt to use instead of Prompt 2 below. |
+| 11 | [`STAGE_Q_EXECUTION_PLAN.md`](STAGE_Q_EXECUTION_PLAN.md) | **Start here for Stage Q:** priority order, waves, corrected specs and session prompts. Wins over file 10 where they disagree. | **Every session from 2026-12-23 on** |
 
 ---
 

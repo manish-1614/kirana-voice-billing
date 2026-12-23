@@ -61,6 +61,8 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 
 ## Stage Q task board
 
+> **Order of work:** follow the waves in [`STAGE_Q_EXECUTION_PLAN.md`](STAGE_Q_EXECUTION_PLAN.md), not the row order below.
+
 | ID | Task | Deps | Status | Commit | Notes |
 |---|---|---|---|---|---|
 | Q0.1 | Bring PROGRESS.md in line with the code | — | done | `460a36b` | |
@@ -71,6 +73,7 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | Q2.2 | B2 + B8: safe error handling in the ViewModel, cancel stale suggestions | Q0.2 | todo | | batchable with Q2.3 |
 | Q2.3 | B3: Sign out / change server, and validate the server address | Q0.2 | todo | | batchable with Q2.2 |
 | Q2.4 | B4: denied mic permission UX | Q0.2 | done | `58afb03` | unit + UI tests + 4 emulator screenshots |
+| Q2.4b | Mic permission gaps: dismissed dialog, first HOLD after restart | Q2.4 | todo | | spec in STAGE_Q_EXECUTION_PLAN.md §4 |
 | Q2.5 | B5 + B9: connection status, Reconnect button, offline explanations | Q0.2 | done | `f3f7053` | 229 unit, 8 androidTest, 3 emulator screenshots |
 | Q2.6 | B6: header fits narrow phones | Q0.2 | todo | | batchable with Q2.7 |
 | Q2.7 | B7: live mic meter in Diag | Q0.2 | todo | | batchable with Q2.6 |
