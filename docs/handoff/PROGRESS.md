@@ -63,8 +63,8 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 
 | ID | Task | Deps | Status | Commit | Notes |
 |---|---|---|---|---|---|
-| Q0.1 | Bring PROGRESS.md in line with the code | — | todo | | reconciled in this commit; mark done with real hash in Q0.2 |
-| Q0.2 | Fresh baseline: all gates, and run the existing UI tests | Q0.1 | todo | | |
+| Q0.1 | Bring PROGRESS.md in line with the code | — | done | `460a36b` | |
+| Q0.2 | Fresh baseline: all gates, and run the existing UI tests | Q0.1 | done | pending | 227 unit, 6 androidTest, 24+1 WEB passed |
 | Q1.1 | `scripts/android-dev.ps1` helper for local bring-up | Q0.2 | todo | | |
 | Q1.2 | [H] Voice tracer on emulator (old P1.6) | Q1.1 | todo | | |
 | Q2.1 | B1: keyboard covers the bottom fields | Q0.2 | todo | | |
@@ -149,6 +149,18 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-23 — Q0.2
+- Changed: Recorded fresh baseline gate results in `docs/handoff/PROGRESS.md` (`Q0.1` hash `460a36b`).
+- Ran:
+  - **AND + REL** (`.\gradlew.bat test assembleDebug assembleRelease --rerun-tasks`):
+    `> Task :app:packageRelease`, `> Task :app:assembleRelease`, `BUILD SUCCESSFUL in 2m 15s (254 actionable tasks: 254 executed)`. XML count across 19 suites: `227 tests, 0 failures, 0 skipped`.
+  - **UI** (`.\gradlew.bat connectedDebugAndroidTest` on `Virtual-Phone(AVD) - 17` / `emulator-5554`):
+    `> Task :app:connectedDebugAndroidTest`, `BUILD SUCCESSFUL in 55s`. `6/6` tests passed: `AmbiguityBannerTest` (`2/2`: `selectingCandidateDoesNotAutoSubmitUntilConfirmTapped`, `dismissButtonInvokesCallbackWithoutConfirm`) and `TalkButtonGestureTest` (`4/4`: `holdThenRelease`, `secondFingerIsIgnored`, `refusedPressReportsNothingElse`, `systemCancelEndsTheGestureExactlyOnce`).
+  - **WEB** (`pnpm test:all` with blanked `GEMINI_API_KEY`, `SUPABASE_*`, `DISPOSABLE_TEST_DB_*`):
+    Exited 0 in 1m 24s (`✅ All 6 line mutation tests passed`, `✅ All catalog export (ETag/304) and sync bills tests passed`, `✅ All 5 golden fixtures match TS implementations`).
+- Open checkpoints: P1.6/Q1.2 (live Gemini voice test on emulator), P1.7/Q6.2 (release keystore).
+- Next: Q2.4 (B4: denied mic permission UX), then Q2.5 (B5 + B9: connection status, Reconnect button, offline explanations).
 
 ### 2026-12-23 — Q0.1
 - Changed: Reconciled `docs/handoff/PROGRESS.md` with repo history (`P2.1`/`P2.2` → `3232c8b`, `P4.1`–`P4.3` → `788bf25`) and added the Stage Q task board on branch `android/quality`.
