@@ -38,7 +38,11 @@ const DEFAULT_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_PENDING_PER_SESSION = 20;
 
 // Global in-memory store for pending confirmations, keyed by pendingId
-const PENDING_STORE = new Map<string, PendingItemConfirmation>();
+const gPending = globalThis as unknown as { __kiranaPendingStore?: Map<string, PendingItemConfirmation> };
+if (!gPending.__kiranaPendingStore) {
+  gPending.__kiranaPendingStore = new Map<string, PendingItemConfirmation>();
+}
+const PENDING_STORE = gPending.__kiranaPendingStore;
 
 /**
  * Creates and registers a new pending item confirmation.

@@ -28,23 +28,42 @@ export interface InMemorySessionRecord extends SessionContext {
   createdAt: string;
 }
 
-export const IN_MEMORY_SESSION_ITEMS = new Map<string, any[]>();
-export const IN_MEMORY_SESSIONS = new Map<string, InMemorySessionRecord>();
-export const IN_MEMORY_CATALOG_PRICES = new Map<string, number>();
-export const IN_MEMORY_PRICE_HISTORY: Array<{
-  item_id: string;
-  old_price: number;
-  new_price: number;
-  created_at: string;
-}> = [];
-let inMemoryTokenCounter = 0;
+interface GlobalInMemoryStore {
+  sessionItems: Map<string, any[]>;
+  sessions: Map<string, InMemorySessionRecord>;
+  catalogPrices: Map<string, number>;
+  priceHistory: Array<{
+    item_id: string;
+    old_price: number;
+    new_price: number;
+    created_at: string;
+  }>;
+  tokenCounter: number;
+}
+
+const g = globalThis as unknown as { __kiranaInMemoryStore?: GlobalInMemoryStore };
+if (!g.__kiranaInMemoryStore) {
+  g.__kiranaInMemoryStore = {
+    sessionItems: new Map<string, any[]>(),
+    sessions: new Map<string, InMemorySessionRecord>(),
+    catalogPrices: new Map<string, number>(),
+    priceHistory: [],
+    tokenCounter: 0,
+  };
+}
+const sharedStore = g.__kiranaInMemoryStore;
+
+export const IN_MEMORY_SESSION_ITEMS = sharedStore.sessionItems;
+export const IN_MEMORY_SESSIONS = sharedStore.sessions;
+export const IN_MEMORY_CATALOG_PRICES = sharedStore.catalogPrices;
+export const IN_MEMORY_PRICE_HISTORY = sharedStore.priceHistory;
 
 export function resetInMemoryStore(): void {
   IN_MEMORY_SESSION_ITEMS.clear();
   IN_MEMORY_SESSIONS.clear();
   IN_MEMORY_CATALOG_PRICES.clear();
   IN_MEMORY_PRICE_HISTORY.length = 0;
-  inMemoryTokenCounter = 0;
+  sharedStore.tokenCounter = 0;
   clearDynamicCatalogItems();
 }
 
@@ -340,10 +359,11 @@ export async function createNewSession(supabaseClient?: any, todayIST?: string):
   const dateStr = todayIST || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
   if (!supabase) {
-    inMemoryTokenCounter += 1;
+    sharedStore.tokenCounter += 1;
+    const token = sharedStore.tokenCounter;
     const newSession: InMemorySessionRecord = {
-      sessionId: `mock-session-${Date.now()}-${inMemoryTokenCounter}`,
-      customerNumber: inMemoryTokenCounter,
+      sessionId: `mock-session-${Date.now()}-${token}`,
+      customerNumber: token,
       sessionDate: dateStr,
       status: 'open',
       subtotal: 0.00,

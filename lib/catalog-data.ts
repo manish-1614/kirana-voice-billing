@@ -296,7 +296,11 @@ export const VARIANT_GROUPS: VariantGroup[] = [
 /**
  * Dynamically registered catalog items (for in-memory / offline operation and tests)
  */
-export const DYNAMIC_CATALOG_ITEMS: CatalogItem[] = [];
+const gCatalog = globalThis as unknown as { __kiranaDynamicCatalogItems?: CatalogItem[] };
+if (!gCatalog.__kiranaDynamicCatalogItems) {
+  gCatalog.__kiranaDynamicCatalogItems = [];
+}
+export const DYNAMIC_CATALOG_ITEMS: CatalogItem[] = gCatalog.__kiranaDynamicCatalogItems;
 
 export function addDynamicCatalogItem(item: CatalogItem) {
   DYNAMIC_CATALOG_ITEMS.push(item);
