@@ -109,7 +109,8 @@ class MainActivity : ComponentActivity() {
                                 twoPane = twoPane,
                                 onPress = { pointerId ->
                                     if (!hasMicPermission()) {
-                                        if (viewModel.onHoldWithoutMicPermission()) {
+                                        val before = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+                                        if (viewModel.onHoldWithoutMicPermission(before)) {
                                             micPermission.launch(Manifest.permission.RECORD_AUDIO)
                                         }
                                         false

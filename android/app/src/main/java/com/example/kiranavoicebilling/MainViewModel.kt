@@ -1,5 +1,6 @@
 package com.example.kiranavoicebilling
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.kiranavoicebilling.core.audio.MicInputDevice
@@ -201,12 +202,16 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun onMicPermissionResult(granted: Boolean, shouldShowRationale: Boolean = false) {
         micGranted = granted
         micPermissionTracker.onPermissionResult(granted, shouldShowRationale)
+        Log.i(
+            "KiranaMicPerm",
+            "result granted=$granted rationaleAfter=$shouldShowRationale elapsedMs=${micPermissionTracker.lastElapsedMs} state=${micPermissionTracker.state} notice=${micPermissionTracker.blockedNoticeVisible}",
+        )
         syncMicPermissionFlows()
         if (granted && foreground) voice.startMic()
     }
 
-    fun onHoldWithoutMicPermission(): Boolean {
-        val shouldLaunch = micPermissionTracker.onHoldWithoutPermission()
+    fun onHoldWithoutMicPermission(shouldShowRationaleBefore: Boolean = false): Boolean {
+        val shouldLaunch = micPermissionTracker.onHoldWithoutPermission(shouldShowRationaleBefore)
         syncMicPermissionFlows()
         return shouldLaunch
     }

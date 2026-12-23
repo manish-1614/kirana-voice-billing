@@ -71,9 +71,9 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | Q1.2 | [H] Voice tracer on emulator (old P1.6) | Q1.1 | todo | | |
 | Q2.1 | B1: keyboard covers the bottom fields | Q0.2 | todo | | |
 | Q2.2 | B2 + B8: safe error handling in the ViewModel, cancel stale suggestions | Q0.2 | done | `a16aa99` | + B10 `RestApi.execute` body `IOException` catch; 233 unit tests |
-| Q2.3 | B3: Sign out / change server, and validate the server address | Q0.2 | done | pending | + B11 custom server preservation; 237 unit, 9 androidTest, 3 screenshots |
+| Q2.3 | B3: Sign out / change server, and validate the server address | Q0.2 | done | `5b028a0` | + B11 custom server preservation; 237 unit, 9 androidTest, 3 screenshots |
 | Q2.4 | B4: denied mic permission UX | Q0.2 | done | `58afb03` | unit + UI tests + 4 emulator screenshots |
-| Q2.4b | Mic permission gaps: dismissed dialog, first HOLD after restart | Q2.4 | todo | | spec in STAGE_Q_EXECUTION_PLAN.md §4 |
+| Q2.4b | Mic permission gaps: dismissed dialog, first HOLD after restart | Q2.4 | done | pending | real auto-deny=4ms vs threshold=800ms; 241 unit, 4 screenshots |
 | Q2.5 | B5 + B9: connection status, Reconnect button, offline explanations | Q0.2 | done | `f3f7053` | 229 unit, 8 androidTest, 3 emulator screenshots |
 | Q2.6 | B6: header fits narrow phones | Q0.2 | todo | | batchable with Q2.7 |
 | Q2.7 | B7: live mic meter in Diag | Q0.2 | todo | | batchable with Q2.6 |
@@ -152,6 +152,18 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-23 — Q2.4b
+- Changed:
+  - `MicPermissionTracker.kt`: injected `clock` + `autoDenyThresholdMs = 800L`, recorded pre-request `shouldShowRationaleBefore` and request start timestamp, always returned `true` from `onHoldWithoutPermission()` so HOLD always launches/probes the OS permission state, and evaluated the 4-row table (`any/true` → `Denied`, `true/false` → `PermanentlyDenied` + notice immediately, `false/false/<800ms` → `PermanentlyDenied` + notice immediately, `false/false/>=800ms` → `NotAsked` + no notice).
+  - `MainActivity.kt` & `MainViewModel.kt`: passed `shouldShowRequestPermissionRationale(RECORD_AUDIO)` before launching `micPermission` and logged `KiranaMicPerm` timing/state on result.
+  - `MicPermissionTrackerTest.kt`: updated from old 3rd-HOLD refusal assertion (which followed Q2.4 before Q2.4b superseded it) to 5 unit tests covering all 4 table rows, always-launch on HOLD, and clearing notice on grant.
+- Before/after verification:
+  - Before fix: `MicPermissionTrackerTest` failed on `AssertionError` at line 27 (`blockedNoticeVisible` was `false` after 2nd denial).
+  - After fix (`.\gradlew.bat test assembleDebug --rerun-tasks`): `BUILD SUCCESSFUL in 25s`, `23 suites, 241 tests, 0 failures`.
+  - Emulator measurements (`Virtual-Phone`): dismissing dialog took `elapsedMs=2253` (`state=NotAsked notice=false`, next HOLD re-opened `GrantPermissionsActivity`); 2nd denial showed notice immediately (`state=PermanentlyDenied notice=true`); after force-stop & cold restart, 1st HOLD auto-denied in **`elapsedMs=4`** (`state=PermanentlyDenied notice=true`, well under `800ms`). Screenshots saved in `docs/evidences/android/Q2.4b/`.
+- Open checkpoints: P1.6/Q1.2 (Wave 2), P1.7/Q6.2.
+- Next: Q2.1 (Wave 1, task 5: keyboard overlap and hiding HOLD while IME is open).
 
 ### 2026-12-23 — Q2.3
 - Changed:
