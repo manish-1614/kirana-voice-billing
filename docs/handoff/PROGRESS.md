@@ -70,8 +70,8 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | Q2.1 | B1: keyboard covers the bottom fields | Q0.2 | todo | | |
 | Q2.2 | B2 + B8: safe error handling in the ViewModel, cancel stale suggestions | Q0.2 | todo | | batchable with Q2.3 |
 | Q2.3 | B3: Sign out / change server, and validate the server address | Q0.2 | todo | | batchable with Q2.2 |
-| Q2.4 | B4: denied mic permission UX | Q0.2 | done | pending | unit + UI tests + 4 emulator screenshots |
-| Q2.5 | B5 + B9: connection status, Reconnect button, offline explanations | Q0.2 | todo | | |
+| Q2.4 | B4: denied mic permission UX | Q0.2 | done | `58afb03` | unit + UI tests + 4 emulator screenshots |
+| Q2.5 | B5 + B9: connection status, Reconnect button, offline explanations | Q0.2 | done | pending | 229 unit, 8 androidTest, 3 emulator screenshots |
 | Q2.6 | B6: header fits narrow phones | Q0.2 | todo | | batchable with Q2.7 |
 | Q2.7 | B7: live mic meter in Diag | Q0.2 | todo | | batchable with Q2.6 |
 | Q3.1 | Compose UI tests for every control on BillingScreen | Q2.1–Q2.7 | todo | | |
@@ -149,6 +149,21 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-23 — Q2.5
+- Changed:
+  - `BillingUi.kt`: updated status pill text (`Connecting` → `"Connecting"`, `Reconnecting` → `"Reconnecting"`, `Failed`/`Disconnected` → `"Offline"`, `Connected` → `"Online"`/`"No voice"`), kept `Reconnect` visible in `talkDock` for `Reconnecting`/`Failed`/`Disconnected`, added `"Waiting for the server — bills start when connected / सर्वर से जुड़ने का इंतज़ार"` above manual entry when `session == null`, and passed `canStartBill = state.connection == Connection.Connected` to `ControlsBar`.
+  - `ControlsBar.kt`: added `canStartBill: Boolean = true` to disable `New Bill` when not connected while keeping `History` enabled.
+  - `VoiceController.kt` & `MainViewModel.kt`: added `reconnectNow()` so tapping `Reconnect` during `Backoff`/`Connecting` kicks `link.onNetworkAvailable()` on the existing loop instead of spawning a duplicate loop, falling back to `connectIfReady(force = true)` only when `AuthFailed`/`BadAddress`/`Stopped`.
+  - Tests: added `ConnectionManagerTest` backoff-kick single-socket test and `ConnectionStatusUiTest` in `androidTest`.
+- Before/after verification:
+  - Before fix: `ConnectionStatusUiTest` failed on `emulator-5554` (`BUILD FAILED in 26s`).
+  - After fix (Mode A emulator check): `docs/evidences/android/Q2.5/connected-mode-a.png` (`No voice`) → stopped server → `docs/evidences/android/Q2.5/reconnecting-with-button.png` (`Reconnecting` pill, `Reconnect` button visible, `New Bill` disabled, `History` enabled) → restarted server and tapped `Reconnect` → `docs/evidences/android/Q2.5/reconnected-no-voice.png` (`No voice` within 2 s).
+- Ran:
+  - **AND** (`.\gradlew.bat test assembleDebug --rerun-tasks`): `20 suites, 229 tests, 0 failures`.
+  - **UI** (`.\gradlew.bat connectedDebugAndroidTest` on `Virtual-Phone(AVD) - 17`): `BUILD SUCCESSFUL in 35s`, `8/8` tests passed (`AmbiguityBannerTest` 2/2, `MicBlockedNoticeTest` 1/1, `ConnectionStatusUiTest` 1/1, `TalkButtonGestureTest` 4/4).
+- Open checkpoints: P1.6/Q1.2 (live Gemini voice test on emulator), P1.7/Q6.2 (release keystore).
+- Next: Q1.1 (`scripts/android-dev.ps1`) and Q1.2 (`[H]` voice tracer on emulator), or remaining Q2 UI fixes (`Q2.1`–`Q2.3`, `Q2.6`–`Q2.7`).
 
 ### 2026-12-23 — Q2.4
 - Changed:

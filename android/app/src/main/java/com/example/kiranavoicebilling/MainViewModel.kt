@@ -198,7 +198,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun clearNotice() = voice.clearNotice()
     fun retry() {
         viewModelScope.launch {
-            connectIfReady(force = true)
+            if (!voice.reconnectNow()) {
+                connectIfReady(force = true)
+            }
             refreshCatalog()
         }
     }

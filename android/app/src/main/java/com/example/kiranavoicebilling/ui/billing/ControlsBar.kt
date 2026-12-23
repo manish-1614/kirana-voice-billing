@@ -31,6 +31,7 @@ fun ControlsBar(
     isFinalized: Boolean,
     hasLines: Boolean,
     voiceOnline: Boolean,
+    canStartBill: Boolean = true,
     onUndo: () -> Unit,
     onFinalize: () -> Unit,
     onReopen: () -> Unit,
@@ -70,6 +71,7 @@ fun ControlsBar(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) { Text("Undo") }
             OutlinedButton(
+                enabled = canStartBill,
                 onClick = onNewBill,
                 shape = pillShape,
                 border = outlineStroke,

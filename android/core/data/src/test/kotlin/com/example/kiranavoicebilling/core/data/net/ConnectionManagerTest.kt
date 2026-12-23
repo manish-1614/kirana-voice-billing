@@ -221,4 +221,21 @@ class ConnectionManagerTest {
         assertEquals(LinkState.BadAddress, await { m.link.first { it == LinkState.BadAddress } })
         m.stop()
     }
+
+    @Test
+    fun `onNetworkAvailable during Backoff triggers next dial at once with one open socket`() {
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(upgrade())
+        val m = manager(delayFn = { awaitCancellation() })
+        m.start { config() }
+        await { m.link.first { it is LinkState.Backoff } }
+        assertNull(m.current)
+
+        m.onNetworkAvailable()
+        await { m.link.first { it == LinkState.Connected } }
+        assertEquals(2, server.requestCount)
+        assertEquals(SocketState.Open, m.current?.state?.value)
+        assertEquals(1, m.epoch.value)
+        m.stop()
+    }
 }

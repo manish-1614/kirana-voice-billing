@@ -353,7 +353,11 @@ fun BillingScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    if (state.connection == Connection.Failed || state.connection == Connection.Disconnected) {
+                    if (
+                        state.connection == Connection.Reconnecting ||
+                        state.connection == Connection.Failed ||
+                        state.connection == Connection.Disconnected
+                    ) {
                         TextButton(onClick = onRetry) { Text("Reconnect") }
                     }
                     TalkButton(
@@ -404,6 +408,9 @@ fun BillingScreen(
                                 Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
+                                if (state.session == null) {
+                                    WaitingForServerHint()
+                                }
                                 ManualItemAdd(
                                     enabled = !isFinalized && state.session != null,
                                     suggestions = suggestions,
@@ -416,6 +423,7 @@ fun BillingScreen(
                                     isFinalized = isFinalized,
                                     hasLines = lines.isNotEmpty(),
                                     voiceOnline = voiceOnline,
+                                    canStartBill = state.connection == Connection.Connected,
                                     onUndo = onUndo,
                                     onFinalize = onFinalize,
                                     onReopen = onReopen,
@@ -455,6 +463,9 @@ fun BillingScreen(
                                     onSave = onSaveCustomerName,
                                 )
                             }
+                            if (state.session == null) {
+                                WaitingForServerHint()
+                            }
                             ManualItemAdd(
                                 enabled = !isFinalized && state.session != null,
                                 suggestions = suggestions,
@@ -466,6 +477,7 @@ fun BillingScreen(
                                 isFinalized = isFinalized,
                                 hasLines = lines.isNotEmpty(),
                                 voiceOnline = voiceOnline,
+                                canStartBill = state.connection == Connection.Connected,
                                 onUndo = onUndo,
                                 onFinalize = onFinalize,
                                 onReopen = onReopen,
@@ -579,8 +591,8 @@ private fun Header(
             StatusPill(
                 text = when (state.connection) {
                     Connection.Connected -> if (state.geminiConfigured) "Online" else "No voice"
-                    Connection.Connecting -> "Syncing"
-                    Connection.Reconnecting -> "Retry"
+                    Connection.Connecting -> "Connecting"
+                    Connection.Reconnecting -> "Reconnecting"
                     Connection.Failed -> "Offline"
                     Connection.Disconnected -> "Offline"
                 },
@@ -652,6 +664,15 @@ private fun Header(
             }
         }
     }
+}
+
+@Composable
+private fun WaitingForServerHint() {
+    Text(
+        "Waiting for the server — bills start when connected / सर्वर से जुड़ने का इंतज़ार",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable

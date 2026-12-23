@@ -298,6 +298,22 @@ class VoiceController(
         link.onNetworkAvailable()
     }
 
+    /**
+     * Cuts a running backoff short on the existing connection loop instead of starting a second loop.
+     * Returns `false` when the link is stopped or failed and needs a fresh [connect] call.
+     */
+    fun reconnectNow(): Boolean {
+        return when (link.link.value) {
+            is LinkState.Backoff, is LinkState.Connecting -> {
+                logEvent("manual reconnect (kick backoff)")
+                link.onNetworkAvailable()
+                true
+            }
+            LinkState.Connected -> true
+            is LinkState.AuthFailed, LinkState.BadAddress, LinkState.Stopped -> false
+        }
+    }
+
     fun setPreferredInputDevice(device: AudioDeviceInfo?, label: String) {
         mic.setPreferredInputDevice(device)
         logEvent("mic input -> $label")
