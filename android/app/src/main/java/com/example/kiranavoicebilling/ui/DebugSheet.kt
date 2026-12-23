@@ -10,22 +10,31 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.kiranavoicebilling.core.data.net.serverAddressHost
 import com.example.kiranavoicebilling.core.data.prefs.AudioSourceMode
 import com.example.kiranavoicebilling.core.data.prefs.Settings
 import com.example.kiranavoicebilling.core.data.prefs.WarmMicMode
@@ -43,6 +52,8 @@ fun DebugSheet(
     events: List<String>,
     micLevel: Float,
     settings: Settings,
+    serverUrl: String = "",
+    onSignOut: () -> Unit = {},
     onAudioSourceChange: (AudioSourceMode) -> Unit,
     onWarmMicChange: (WarmMicMode) -> Unit,
     onKeepScreenOnChange: (Boolean) -> Unit,
@@ -50,10 +61,13 @@ fun DebugSheet(
     onClearEvents: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var showSignOutConfirm by remember { mutableStateOf(false) }
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -119,6 +133,20 @@ fun DebugSheet(
 
             HorizontalDivider()
 
+            Text("Counter connection", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            if (serverUrl.isNotBlank()) {
+                Text(
+                    "Server: ${serverAddressHost(serverUrl)}",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            OutlinedButton(onClick = { showSignOutConfirm = true }) {
+                Text("Sign out / change server")
+            }
+
+            HorizontalDivider()
+
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -144,6 +172,26 @@ fun DebugSheet(
             }
             Spacer(Modifier.height(4.dp))
         }
+    }
+
+    if (showSignOutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showSignOutConfirm = false },
+            title = { Text("Sign out?") },
+            text = { Text("Sign out of this counter? Bills already saved on the server are not affected.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSignOutConfirm = false
+                        onSignOut()
+                        onDismiss()
+                    },
+                ) { Text("Sign out") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutConfirm = false }) { Text("Cancel") }
+            },
+        )
     }
 }
 

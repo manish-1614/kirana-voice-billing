@@ -77,8 +77,15 @@ class SettingsStore(
         }
     }
 
+    /** Clears PIN while keeping serverUrl and lastSessionId so re-signing resumes the bill. */
+    suspend fun signOut() = clearPin()
+
     suspend fun saveLastSession(sessionId: String) {
         context.settingsDataStore.edit { it[LAST_SESSION] = sessionId }
+    }
+
+    suspend fun clearLastSession() {
+        context.settingsDataStore.edit { it.remove(LAST_SESSION) }
     }
 
     suspend fun setKeepScreenOn(enabled: Boolean) {

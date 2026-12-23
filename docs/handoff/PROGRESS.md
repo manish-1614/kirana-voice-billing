@@ -70,8 +70,8 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | Q1.1 | `scripts/android-dev.ps1` helper for local bring-up | Q0.2 | done | `574ac38` | verified Offline mode on Virtual-Phone (`Bill #1`, `No voice`) |
 | Q1.2 | [H] Voice tracer on emulator (old P1.6) | Q1.1 | todo | | |
 | Q2.1 | B1: keyboard covers the bottom fields | Q0.2 | todo | | |
-| Q2.2 | B2 + B8: safe error handling in the ViewModel, cancel stale suggestions | Q0.2 | done | pending | + B10 `RestApi.execute` body `IOException` catch; 233 unit tests |
-| Q2.3 | B3: Sign out / change server, and validate the server address | Q0.2 | todo | | batchable with Q2.2 |
+| Q2.2 | B2 + B8: safe error handling in the ViewModel, cancel stale suggestions | Q0.2 | done | `a16aa99` | + B10 `RestApi.execute` body `IOException` catch; 233 unit tests |
+| Q2.3 | B3: Sign out / change server, and validate the server address | Q0.2 | done | pending | + B11 custom server preservation; 237 unit, 9 androidTest, 3 screenshots |
 | Q2.4 | B4: denied mic permission UX | Q0.2 | done | `58afb03` | unit + UI tests + 4 emulator screenshots |
 | Q2.4b | Mic permission gaps: dismissed dialog, first HOLD after restart | Q2.4 | todo | | spec in STAGE_Q_EXECUTION_PLAN.md §4 |
 | Q2.5 | B5 + B9: connection status, Reconnect button, offline explanations | Q0.2 | done | `f3f7053` | 229 unit, 8 androidTest, 3 emulator screenshots |
@@ -152,6 +152,21 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-23 — Q2.3
+- Changed:
+  - Added `ServerAddress.kt` (`normalizeServerAddress`, `serverAddressHost`) in `:core:data` and `ServerAddressTest.kt` (2 tests).
+  - `SettingsStore.kt`: added `signOut()` (clears PIN, keeps `serverUrl` + `lastSessionId`) and `clearLastSession()`.
+  - `VoiceController.kt`: `disconnect()` now stops the mic and clears `session`/`failureCode`/`message`/`geminiConfigured`; added `clearSession()` and `ensureMicIfForeground()`.
+  - `MainViewModel.kt`: `submitPin()` normalizes the submitted URL, preserves custom addresses across 401/sign-out (B11), clears `lastSessionId` + in-memory session when the server address changes, restarts mic if granted in `ALWAYS_FOREGROUND`, and resets `lastId = null` when `session` becomes null; added `signOut()`.
+  - `DebugSheet.kt` & `MainActivity.kt`: made `DebugSheet` scrollable and added `"Counter connection"` (host only) + `"Sign out / change server"` with confirm dialog.
+  - `BillingUi.kt` (`PinScreen`): validates with `normalizeServerAddress`, disables `"Connect to Counter"` on invalid addresses with hint text, and always submits the normalized address.
+  - Tests: `ServerAddressTest` (2 tests), `MainViewModelSignOutTest` (2 tests), `PinScreenAddressTest` (1 Compose UI test).
+- Before/after verification:
+  - Before fix: `MainViewModelSignOutTest` failed on `AssertionError` (`lastSessionId` not cleared on server change) and `PinScreenAddressTest` failed in `connectedDebugAndroidTest` (Connect enabled for `"not a url"`).
+  - After fix: `.\gradlew.bat test assembleDebug --rerun-tasks` → `23 suites, 237 tests, 0 failures`; `.\gradlew.bat connectedDebugAndroidTest` → `9/9` passed (`BUILD SUCCESSFUL in 35s`); emulator screenshots in `docs/evidences/android/Q2.3/` (`diag-signout.png`, `pin-prefilled-after-signout.png`, `resumed-same-bill-after-signin.png`).
+- Open checkpoints: P1.6/Q1.2 (Wave 2), P1.7/Q6.2.
+- Next: Q2.4b (Wave 1, task 4: mic permission gaps).
 
 ### 2026-12-23 — Q2.2
 - Changed:

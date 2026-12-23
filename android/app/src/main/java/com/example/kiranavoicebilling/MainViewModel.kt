@@ -8,6 +8,7 @@ import com.example.kiranavoicebilling.core.data.net.ApiException
 import com.example.kiranavoicebilling.core.data.net.RegisterAndAddRequest
 import com.example.kiranavoicebilling.core.data.net.RestApi
 import com.example.kiranavoicebilling.core.data.net.SessionSummaryDto
+import com.example.kiranavoicebilling.core.data.net.normalizeServerAddress
 import com.example.kiranavoicebilling.core.data.prefs.AudioSourceMode
 import com.example.kiranavoicebilling.core.data.prefs.Settings
 import com.example.kiranavoicebilling.core.data.prefs.WarmMicMode
@@ -114,7 +115,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             var lastId: String? = null
             voice.state.collect { st ->
                 val id = st.session?.sessionId
-                if (id != null && id != lastId) {
+                if (id == null) {
+                    lastId = null
+                } else if (id != lastId) {
                     lastId = id
                     container.settings.saveLastSession(id)
                 }
@@ -139,9 +142,26 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun submitPin(pin: String, serverUrl: String?) {
         viewModelScope.launch {
-            container.settings.savePinAndServer(pin.trim(), serverUrl)
-            connectIfReady()
+            val prev = container.settings.settings.first()
+            val defaultNormalized = normalizeServerAddress(BuildConfig.BASE_URL) ?: BuildConfig.BASE_URL
+            val prevEffective = prev.serverUrl?.let(::normalizeServerAddress) ?: defaultNormalized
+            val normalized = serverUrl?.let(::normalizeServerAddress) ?: defaultNormalized
+            if (normalized != prevEffective) {
+                container.settings.clearLastSession()
+                voice.clearSession()
+            }
+            val toStore = normalized.takeIf { it != defaultNormalized }
+            container.settings.savePinAndServer(pin.trim(), toStore)
+            connectIfReady(force = true)
+            voice.ensureMicIfForeground(micGranted)
             refreshCatalog()
+        }
+    }
+
+    fun signOut() {
+        voice.disconnect()
+        viewModelScope.launch {
+            container.settings.signOut()
         }
     }
 

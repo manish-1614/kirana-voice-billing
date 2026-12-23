@@ -61,6 +61,7 @@ import com.example.kiranavoicebilling.core.audio.MicInputDevice
 import com.example.kiranavoicebilling.core.audio.PttNotice
 import com.example.kiranavoicebilling.core.audio.PttState
 import com.example.kiranavoicebilling.core.data.db.CatalogItemEntity
+import com.example.kiranavoicebilling.core.data.net.normalizeServerAddress
 import com.example.kiranavoicebilling.core.domain.format.MoneyFormat
 import com.example.kiranavoicebilling.core.domain.model.BillLine
 import com.example.kiranavoicebilling.ui.billing.AmbiguityBanner
@@ -88,6 +89,8 @@ fun PinScreen(
 ) {
     var pin by remember { mutableStateOf("") }
     var server by remember { mutableStateOf(defaultServerUrl) }
+    val normalizedServer = normalizeServerAddress(server)
+    val invalidServer = server.isNotBlank() && normalizedServer == null
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -160,6 +163,12 @@ fun PinScreen(
                         onValueChange = { server = it },
                         label = { Text("Server address") },
                         singleLine = true,
+                        isError = invalidServer,
+                        supportingText = if (invalidServer) {
+                            { Text("Enter a full address, e.g. https://kirana-xyz.a.run.app") }
+                        } else {
+                            null
+                        },
                         shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -173,10 +182,10 @@ fun PinScreen(
                         )
                     }
                     Button(
-                        enabled = pin.length >= 4,
+                        enabled = pin.length >= 4 && normalizedServer != null,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().height(50.dp),
-                        onClick = { onSubmit(pin, server.takeIf { it != defaultServerUrl }) },
+                        onClick = { onSubmit(pin, normalizedServer) },
                     ) {
                         Text("Connect to Counter", style = MaterialTheme.typography.labelLarge)
                     }

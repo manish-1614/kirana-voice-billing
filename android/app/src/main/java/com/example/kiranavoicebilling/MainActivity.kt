@@ -166,6 +166,8 @@ class MainActivity : ComponentActivity() {
                                     events = events,
                                     micLevel = viewModel.voice.micLevel,
                                     settings = current,
+                                    serverUrl = current.serverUrl ?: BuildConfig.BASE_URL,
+                                    onSignOut = viewModel::signOut,
                                     onAudioSourceChange = viewModel::setAudioSourceMode,
                                     onWarmMicChange = viewModel::setWarmMicMode,
                                     onKeepScreenOnChange = viewModel::setKeepScreenOn,

@@ -274,9 +274,36 @@ class VoiceController(
 
     fun disconnect() {
         link.reset()
-        ptt.onSocketClosed()
-        gate.cancel()
-        _state.update { it.copy(connection = Connection.Disconnected, voiceStatus = "idle", pendingConfirmation = null) }
+        cooldownJob?.cancel()
+        stopMic()
+        _state.update {
+            it.copy(
+                connection = Connection.Disconnected,
+                geminiConfigured = false,
+                session = null,
+                voiceStatus = "idle",
+                pendingConfirmation = null,
+                message = null,
+                failureCode = null,
+            )
+        }
+    }
+
+    fun clearSession() {
+        _state.update {
+            it.copy(
+                session = null,
+                pendingConfirmation = null,
+                message = null,
+            )
+        }
+    }
+
+    fun ensureMicIfForeground(granted: Boolean) {
+        micGranted = granted
+        if (inForeground && granted && warmMicMode == WarmMicMode.ALWAYS_FOREGROUND && !_state.value.micRunning) {
+            startMic()
+        }
     }
 
     fun onAppForeground(granted: Boolean) {
