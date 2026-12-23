@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -98,7 +99,7 @@ class MainActivity : ComponentActivity() {
                             defaultServerUrl = current.serverUrl ?: BuildConfig.BASE_URL,
                             error = voiceState.message.takeIf { voiceState.failureCode == 401 },
                             onSubmit = viewModel::submitPin,
-                            modifier = Modifier.padding(innerPadding),
+                            modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
                         )
                         else -> {
                             BillingScreen(
@@ -158,7 +159,7 @@ class MainActivity : ComponentActivity() {
                                 micDevices = micDevices,
                                 selectedMicKey = current.preferredMicKey,
                                 onSelectMic = viewModel::selectMicDevice,
-                                modifier = Modifier.padding(innerPadding),
+                                modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
                             )
 
                             if (showDebug) {

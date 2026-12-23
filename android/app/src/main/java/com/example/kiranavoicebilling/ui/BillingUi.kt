@@ -13,19 +13,26 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -99,13 +106,21 @@ fun PinScreen(
         unfocusedBorderColor = MaterialTheme.colorScheme.outline,
     )
 
-    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .imePadding(),
+    ) {
         FlourGrainBackdrop(
             modifier = Modifier.fillMaxSize(),
             dotColor = MaterialTheme.colorScheme.tertiary,
         )
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -195,6 +210,7 @@ fun PinScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BillingScreen(
     state: VoiceUiState,
@@ -231,6 +247,7 @@ fun BillingScreen(
     val subtotal = lines.sumOf { it.lineTotal }
     val isFinalized = state.isFinalized
     val voiceOnline = state.connection == Connection.Connected && state.geminiConfigured
+    val showTalkDock = !WindowInsets.isImeVisible || state.holding
     val notice = state.ptt.notice
     LaunchedEffect(notice) {
         if (notice != null) {
@@ -245,7 +262,7 @@ fun BillingScreen(
             dotColor = MaterialTheme.colorScheme.tertiary,
         )
 
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).imePadding()) {
             Header(
                 state = state,
                 micDevices = micDevices,
@@ -398,7 +415,7 @@ fun BillingScreen(
                             )
                         }
                         bannersContent()
-                        ledgerCard(Modifier.weight(1f))
+                        ledgerCard(Modifier.weight(1f).heightIn(min = 0.dp))
                         subtotalBand()
                         Spacer(Modifier.height(8.dp))
                     }
@@ -411,10 +428,14 @@ fun BillingScreen(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .fillMaxWidth(),
                         ) {
                             Column(
-                                Modifier.padding(14.dp),
+                                Modifier
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 if (state.session == null) {
@@ -442,7 +463,9 @@ fun BillingScreen(
                                 )
                             }
                         }
-                        talkDock()
+                        if (showTalkDock) {
+                            talkDock()
+                        }
                     }
                 }
             } else {
@@ -451,7 +474,7 @@ fun BillingScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     bannersContent()
-                    ledgerCard(Modifier.weight(1f))
+                    ledgerCard(Modifier.weight(1f).heightIn(min = 0.dp))
                     subtotalBand()
 
                     Surface(
@@ -461,7 +484,9 @@ fun BillingScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            Modifier.padding(12.dp),
+                            Modifier
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             state.session?.let { s ->
@@ -497,7 +522,9 @@ fun BillingScreen(
                         }
                     }
 
-                    talkDock()
+                    if (showTalkDock) {
+                        talkDock()
+                    }
                 }
             }
         }

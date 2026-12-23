@@ -69,11 +69,11 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | Q0.2 | Fresh baseline: all gates, and run the existing UI tests | Q0.1 | done | `3efa454` | 227 unit, 6 androidTest, 24+1 WEB passed |
 | Q1.1 | `scripts/android-dev.ps1` helper for local bring-up | Q0.2 | done | `574ac38` | verified Offline mode on Virtual-Phone (`Bill #1`, `No voice`) |
 | Q1.2 | [H] Voice tracer on emulator (old P1.6) | Q1.1 | todo | | |
-| Q2.1 | B1: keyboard covers the bottom fields | Q0.2 | todo | | |
+| Q2.1 | B1: keyboard covers the bottom fields | Q0.2 | done | pending | `imePadding`, hide HOLD when IME open, verticalScroll; 8 screenshots |
 | Q2.2 | B2 + B8: safe error handling in the ViewModel, cancel stale suggestions | Q0.2 | done | `a16aa99` | + B10 `RestApi.execute` body `IOException` catch; 233 unit tests |
 | Q2.3 | B3: Sign out / change server, and validate the server address | Q0.2 | done | `5b028a0` | + B11 custom server preservation; 237 unit, 9 androidTest, 3 screenshots |
 | Q2.4 | B4: denied mic permission UX | Q0.2 | done | `58afb03` | unit + UI tests + 4 emulator screenshots |
-| Q2.4b | Mic permission gaps: dismissed dialog, first HOLD after restart | Q2.4 | done | pending | real auto-deny=4ms vs threshold=800ms; 241 unit, 4 screenshots |
+| Q2.4b | Mic permission gaps: dismissed dialog, first HOLD after restart | Q2.4 | done | `9b70204` | real auto-deny=4ms vs threshold=800ms; 241 unit, 4 screenshots |
 | Q2.5 | B5 + B9: connection status, Reconnect button, offline explanations | Q0.2 | done | `f3f7053` | 229 unit, 8 androidTest, 3 emulator screenshots |
 | Q2.6 | B6: header fits narrow phones | Q0.2 | todo | | batchable with Q2.7 |
 | Q2.7 | B7: live mic meter in Diag | Q0.2 | todo | | batchable with Q2.6 |
@@ -152,6 +152,21 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-23 — Q2.1
+- Changed:
+  - `MainActivity.kt`: added `.consumeWindowInsets(innerPadding)` on both `PinScreen` and `BillingScreen`.
+  - `BillingUi.kt`:
+    - `PinScreen`: added `.imePadding()` and `.verticalScroll(rememberScrollState())` on the `fillMaxSize()` centered column.
+    - `BillingScreen`: added `.imePadding()` on the outer column, hid `talkDock()` when `WindowInsets.isImeVisible && !state.holding`, gave `ledgerCard` `heightIn(min = 0.dp)` so it collapses under IME, added vertical scroll to the phone controls card, and gave the two-pane controls card `Modifier.weight(1f, fill = false)` + vertical scroll.
+- Before/after verification (`Virtual-Phone`, `show_ime_with_hard_keyboard=1`):
+  - Before (`docs/evidences/android/Q2.1/before-*.png`): PIN screen `"Connect to Counter"` hidden behind keyboard; portrait `Add item` suggestions clipped; landscape `Add item`/`Qty` cut in half.
+  - After (`docs/evidences/android/Q2.1/after-*.png`): PIN screen `"Connect to Counter"` visible above keyboard; portrait `Add item` + all 5 suggestions + `Customer name` + controls visible and `HOLD` hidden while IME open, then `HOLD` returns when IME closes; landscape `Customer name` / `Add item` / `Qty` / `Add` visible above IME, and `HOLD` visible when IME closed.
+- Ran:
+  - **AND** (`.\gradlew.bat test assembleDebug --rerun-tasks`): `23 suites, 241 tests, 0 failures`.
+  - **UI** (`.\gradlew.bat connectedDebugAndroidTest`): `9/9` passed (`BUILD SUCCESSFUL in 52s`).
+- Open checkpoints: P1.6/Q1.2 (Wave 2), P1.7/Q6.2.
+- Next: Wave 1 exit gate (`AND`, `UI`, and Appendix A rows A1–A12, A22, A23, A26 in mode A on emulator).
 
 ### 2026-12-23 — Q2.4b
 - Changed:
