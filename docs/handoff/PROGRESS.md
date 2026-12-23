@@ -67,7 +67,7 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 |---|---|---|---|---|---|
 | Q0.1 | Bring PROGRESS.md in line with the code | — | done | `460a36b` | |
 | Q0.2 | Fresh baseline: all gates, and run the existing UI tests | Q0.1 | done | `3efa454` | 227 unit, 6 androidTest, 24+1 WEB passed |
-| Q1.1 | `scripts/android-dev.ps1` helper for local bring-up | Q0.2 | todo | | |
+| Q1.1 | `scripts/android-dev.ps1` helper for local bring-up | Q0.2 | done | pending | verified Offline mode on Virtual-Phone (`Bill #1`, `No voice`) |
 | Q1.2 | [H] Voice tracer on emulator (old P1.6) | Q1.1 | todo | | |
 | Q2.1 | B1: keyboard covers the bottom fields | Q0.2 | todo | | |
 | Q2.2 | B2 + B8: safe error handling in the ViewModel, cancel stale suggestions | Q0.2 | todo | | batchable with Q2.3 |
@@ -152,6 +152,14 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-23 — Q1.1
+- Changed: Added `scripts/android-dev.ps1` (`-Mode Offline|Real`, `-Pin` default `4821`; no-prompt Offline mode sets child-only placeholder env vars so `dotenv` cannot inject `.env.local` and restores parent env on exit; verifies `adb` + connected device, runs `adb reverse tcp:3000 tcp:3000`, polls `/api/health` in a background runspace up to 60 s and prints `"Server healthy — open the app"`, then runs `pnpm dev`).
+- Ran:
+  - `.\scripts\android-dev.ps1 -Mode Offline` with no device attached → exited 1 (`No Android emulator or device attached`).
+  - `.\scripts\android-dev.ps1 -Mode Offline` with `Virtual-Phone` (`emulator-5554`) running → `adb reverse tcp:3000 tcp:3000 active.`, `Server healthy — open the app`, signed in with `4821` → `docs/evidences/android/Q1.1/offline-bill1-no-voice.png` (`Bill #1`, `No voice`). Stopped server afterwards.
+- Open checkpoints: P1.6/Q1.2 (Wave 2), P1.7/Q6.2.
+- Next: Q2.2 (Wave 1, task 2: safe error handling in `RestApi` + `MainViewModel`, cancel stale suggestions).
 
 ### 2026-12-23 — Q2.5
 - Changed:
