@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSupabase } from '@/lib/supabase/server';
 import { attachVariantInfo } from '@/lib/item-resolver';
 import { SEED_CATALOG } from '@/lib/catalog-data';
-import { IN_MEMORY_SESSION_ITEMS, dispatchToolCall, SessionContext } from '@/lib/tool-dispatcher';
+import { IN_MEMORY_SESSION_ITEMS, IN_MEMORY_SESSIONS, dispatchToolCall, SessionContext } from '@/lib/tool-dispatcher';
 import { computeLineUpdate } from '@/lib/billing/line-mutations';
 
 export async function GET(req: NextRequest) {
@@ -154,9 +154,6 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   const supabase = getServerSupabase();
-  if (!supabase) {
-    return NextResponse.json({ error: 'Database not connected' }, { status: 503 });
-  }
 
   try {
     const body = await req.json();
@@ -164,6 +161,57 @@ export async function PATCH(req: NextRequest) {
 
     if (!id) {
       return NextResponse.json({ error: 'Item ID required' }, { status: 400 });
+    }
+
+    if (!supabase) {
+      let foundSessionId: string | null = null;
+      let foundRows: any[] | null = null;
+      let current: any = null;
+      for (const [sid, rows] of IN_MEMORY_SESSION_ITEMS.entries()) {
+        const match = rows.find((r) => r.id === id);
+        if (match) {
+          foundSessionId = sid;
+          foundRows = rows;
+          current = match;
+          break;
+        }
+      }
+      if (!current || !foundSessionId || !foundRows) {
+        return NextResponse.json({ error: 'Line item not found' }, { status: 404 });
+      }
+      const sess = IN_MEMORY_SESSIONS.get(foundSessionId);
+      if (sess?.status === 'finalized' || sess?.status === 'closed') {
+        return NextResponse.json({ error: 'Cannot mutate items in a finalized bill' }, { status: 403 });
+      }
+      let targetItem: any = null;
+      if (itemId && itemId !== current.item_id) {
+        targetItem = SEED_CATALOG.find((ci) => ci.id === itemId) || null;
+        if (!targetItem) {
+          return NextResponse.json({ error: `Selected variant "${itemId}" not found` }, { status: 404 });
+        }
+      }
+      const computed = computeLineUpdate({ current, quantityText, priceOverride, targetItem });
+      if (!computed.ok) {
+        return NextResponse.json({ error: computed.error }, { status: computed.status });
+      }
+      Object.assign(current, computed.update);
+      if (targetItem) {
+        current.items = {
+          id: targetItem.id,
+          canonical_name: targetItem.canonical_name,
+          unit_type: targetItem.unit_type,
+          current_price: targetItem.current_price,
+          selling_mode: targetItem.selling_mode,
+          category: targetItem.category,
+        };
+      }
+      if (sess) {
+        sess.subtotal = foundRows.reduce((sum, r) => sum + Number(r.line_total || 0), 0);
+      }
+      if (typeof (globalThis as any).__broadcastBillUpdate === 'function') {
+        (globalThis as any).__broadcastBillUpdate(foundSessionId);
+      }
+      return NextResponse.json({ item: current });
     }
 
     // Fetch existing item
@@ -268,16 +316,33 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized: Invalid or missing SHOP_PIN' }, { status: 401 });
   }
 
-  const supabase = getServerSupabase();
-  if (!supabase) {
-    return NextResponse.json({ error: 'Database not connected' }, { status: 503 });
-  }
-
   const { searchParams } = new URL(req.url);
   const id = searchParams.get('id');
 
   if (!id) {
     return NextResponse.json({ error: 'Item ID required' }, { status: 400 });
+  }
+
+  const supabase = getServerSupabase();
+  if (!supabase) {
+    for (const [sid, rows] of IN_MEMORY_SESSION_ITEMS.entries()) {
+      const idx = rows.findIndex((r) => r.id === id);
+      if (idx !== -1) {
+        const sess = IN_MEMORY_SESSIONS.get(sid);
+        if (sess?.status === 'finalized' || sess?.status === 'closed') {
+          return NextResponse.json({ error: 'Cannot delete items from a finalized bill' }, { status: 403 });
+        }
+        rows.splice(idx, 1);
+        if (sess) {
+          sess.subtotal = rows.reduce((sum, r) => sum + Number(r.line_total || 0), 0);
+        }
+        if (typeof (globalThis as any).__broadcastBillUpdate === 'function') {
+          (globalThis as any).__broadcastBillUpdate(sid);
+        }
+        return NextResponse.json({ success: true, id });
+      }
+    }
+    return NextResponse.json({ error: 'Line item not found' }, { status: 404 });
   }
 
   const { data: itemToDelete } = await supabase
