@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.Flow
  * Local Room catalog cache backed by `GET /api/catalog/export` with ETag (`If-None-Match` / `304`).
  * Also provides variant group lookups directly from Room (plan finding A12).
  */
-class CatalogRepository(
+open class CatalogRepository(
     private val dao: CatalogDao,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -50,7 +50,7 @@ class CatalogRepository(
         }
     }
 
-    suspend fun searchSuggestions(query: String, limit: Int = 8): List<CatalogItemEntity> {
+    open suspend fun searchSuggestions(query: String, limit: Int = 8): List<CatalogItemEntity> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
         return dao.searchItems(q, limit)

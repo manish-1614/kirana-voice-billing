@@ -284,14 +284,21 @@ class RestApi(
                     response.use {
                         val etag = it.header("ETag")
                         if (allow304 && it.code == 304) {
-                            cont.resume(RawResponse(304, "", etag))
+                            if (cont.isActive) cont.resume(RawResponse(304, "", etag))
                             return
                         }
-                        val text = it.body?.string().orEmpty()
+                        val text = try {
+                            it.body?.string().orEmpty()
+                        } catch (e: IOException) {
+                            if (cont.isActive) {
+                                cont.resumeWithException(ApiException(null, e.message ?: "Network error", e))
+                            }
+                            return
+                        }
                         if (it.isSuccessful) {
-                            cont.resume(RawResponse(it.code, text, etag))
+                            if (cont.isActive) cont.resume(RawResponse(it.code, text, etag))
                         } else {
-                            cont.resumeWithException(ApiException(it.code, errorMessage(it.code, text)))
+                            if (cont.isActive) cont.resumeWithException(ApiException(it.code, errorMessage(it.code, text)))
                         }
                     }
                 }

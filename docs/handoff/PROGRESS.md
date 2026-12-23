@@ -67,10 +67,10 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 |---|---|---|---|---|---|
 | Q0.1 | Bring PROGRESS.md in line with the code | — | done | `460a36b` | |
 | Q0.2 | Fresh baseline: all gates, and run the existing UI tests | Q0.1 | done | `3efa454` | 227 unit, 6 androidTest, 24+1 WEB passed |
-| Q1.1 | `scripts/android-dev.ps1` helper for local bring-up | Q0.2 | done | pending | verified Offline mode on Virtual-Phone (`Bill #1`, `No voice`) |
+| Q1.1 | `scripts/android-dev.ps1` helper for local bring-up | Q0.2 | done | `574ac38` | verified Offline mode on Virtual-Phone (`Bill #1`, `No voice`) |
 | Q1.2 | [H] Voice tracer on emulator (old P1.6) | Q1.1 | todo | | |
 | Q2.1 | B1: keyboard covers the bottom fields | Q0.2 | todo | | |
-| Q2.2 | B2 + B8: safe error handling in the ViewModel, cancel stale suggestions | Q0.2 | todo | | batchable with Q2.3 |
+| Q2.2 | B2 + B8: safe error handling in the ViewModel, cancel stale suggestions | Q0.2 | done | pending | + B10 `RestApi.execute` body `IOException` catch; 233 unit tests |
 | Q2.3 | B3: Sign out / change server, and validate the server address | Q0.2 | todo | | batchable with Q2.2 |
 | Q2.4 | B4: denied mic permission UX | Q0.2 | done | `58afb03` | unit + UI tests + 4 emulator screenshots |
 | Q2.4b | Mic permission gaps: dismissed dialog, first HOLD after restart | Q2.4 | todo | | spec in STAGE_Q_EXECUTION_PLAN.md §4 |
@@ -152,6 +152,19 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-23 — Q2.2
+- Changed:
+  - `RestApi.kt`: caught `IOException` around `it.body?.string()` in `execute` and resumed with `ApiException(null, ...)` (B10).
+  - `MainViewModel.kt`: added `friendly(e)` + `runApi`/`launchApi` suspend helper (rethrows `CancellationException`, maps `ApiException`, `IllegalArgumentException` → `"Invalid server address"`, `Exception` → `"Something went wrong"`), moved all REST calls + `refreshLines` + `refreshCatalog` through it, ensured `loadRecentBills` resets `loading = false` on all failures, and debounced/cancelled `onSuggestionQuery` (120 ms, immediate clear on blank) (B2, B8).
+  - `KiranaApp.kt` & `CatalogRepository.kt`: added default-arg constructor seam on `AppContainer` and `open` on `CatalogRepository.searchSuggestions` for Robolectric tests.
+  - `android/app/build.gradle.kts`: added `robolectric`, `okhttp-mockwebserver`, `kotlinx-coroutines-test`, `androidx-room-testing` (existing catalog versions) for `:app` unit tests.
+  - Tests: added `RestApiTest.disconnectDuringResponseBodyBecomesApiExceptionInsteadOfHanging` and `MainViewModelErrorTest` (3 tests).
+- Before/after verification:
+  - Before fix: `RestApiTest.disconnectDuringResponseBodyBecomesApiExceptionInsteadOfHanging` failed with `TimeoutCancellationException`, `MainViewModelErrorTest.malformed server address...` and `stale slower suggestion query...` failed with `AssertionError`.
+  - After fix (`.\gradlew.bat test assembleDebug --rerun-tasks`): `BUILD SUCCESSFUL in 15s (133 actionable tasks: 133 executed)`. XML count: `21 suites, 233 tests, 0 failures`.
+- Open checkpoints: P1.6/Q1.2 (Wave 2), P1.7/Q6.2.
+- Next: Q2.3 (Wave 1, task 3: sign out, change server, `ServerAddress` validation).
 
 ### 2026-12-23 — Q1.1
 - Changed: Added `scripts/android-dev.ps1` (`-Mode Offline|Real`, `-Pin` default `4821`; no-prompt Offline mode sets child-only placeholder env vars so `dotenv` cannot inject `.env.local` and restores parent env on exit; verifies `adb` + connected device, runs `adb reverse tcp:3000 tcp:3000`, polls `/api/health` in a background runspace up to 60 s and prints `"Server healthy — open the app"`, then runs `pnpm dev`).

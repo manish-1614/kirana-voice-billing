@@ -3,9 +3,11 @@ package com.example.kiranavoicebilling.core.data.net
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,6 +72,21 @@ class RestApiTest {
         server.enqueue(MockResponse().setBody("<html>proxy error</html>"))
         try {
             runBlocking { api().sessionItems("s") }
+            fail("expected ApiException")
+        } catch (e: ApiException) {
+            assertEquals(null, e.code)
+        }
+    }
+
+    @Test
+    fun disconnectDuringResponseBodyBecomesApiExceptionInsteadOfHanging() {
+        server.enqueue(
+            MockResponse()
+                .setBody("""{"items":[{"id":"1","canonical_name":"Sugar","unit_type":"kg","quantity":1,"unit_price":44,"line_total":44}]}""")
+                .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY),
+        )
+        try {
+            runBlocking { withTimeout(2_000) { api().sessionItems("s") } }
             fail("expected ApiException")
         } catch (e: ApiException) {
             assertEquals(null, e.code)

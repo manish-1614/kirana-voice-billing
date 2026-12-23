@@ -18,7 +18,10 @@ import com.example.kiranavoicebilling.voice.MicPermissionState
 import com.example.kiranavoicebilling.voice.MicPermissionTracker
 import com.example.kiranavoicebilling.voice.NetworkWatcher
 import com.example.kiranavoicebilling.voice.VoiceController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -75,6 +78,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     private var foreground = false
     private var micGranted = false
+    private var suggestionJob: Job? = null
     private val micPermissionTracker = MicPermissionTracker()
 
     private val _micPermissionState = MutableStateFlow(micPermissionTracker.state)
@@ -222,9 +226,47 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settings.setPinInQueryFallback(enabled) }
     }
 
+    private fun friendly(e: ApiException): String = when (e.code) {
+        null -> "No connection to server / सर्वर से कनेक्शन नहीं"
+        401 -> "Wrong PIN"
+        429 -> "Too many attempts, wait a minute"
+        else -> e.message ?: "Request failed"
+    }
+
+    private suspend fun runApi(
+        onError: (String) -> Unit = { _loadError.value = it },
+        block: suspend (RestApi) -> Unit,
+    ) {
+        val api = buildApi() ?: return
+        try {
+            block(api)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            onError(friendly(e))
+        } catch (_: IllegalArgumentException) {
+            onError("Invalid server address")
+        } catch (_: Exception) {
+            onError("Something went wrong")
+        }
+    }
+
+    private fun launchApi(
+        onError: (String) -> Unit = { _loadError.value = it },
+        block: suspend (RestApi) -> Unit,
+    ) = viewModelScope.launch {
+        runApi(onError, block)
+    }
+
     // Catalog autocomplete & variants (Room, P3.3)
     fun onSuggestionQuery(query: String) {
-        viewModelScope.launch {
+        suggestionJob?.cancel()
+        if (query.trim().isEmpty()) {
+            _suggestions.value = emptyList()
+            return
+        }
+        suggestionJob = viewModelScope.launch {
+            delay(120)
             _suggestions.value = container.catalogRepo.searchSuggestions(query)
         }
     }
@@ -236,99 +278,66 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun refreshCatalog(force: Boolean = false) {
-        viewModelScope.launch {
-            val api = buildApi() ?: return@launch
-            runCatching { container.catalogRepo.refresh(api, force) }
+        launchApi(onError = {}) { api ->
+            container.catalogRepo.refresh(api, force)
         }
     }
 
     // Billing actions (P3.4 / P3.5)
     fun addManualItem(itemName: String, quantityText: String) {
         val sid = voice.state.value.session?.sessionId ?: return
-        viewModelScope.launch {
-            val api = buildApi() ?: return@launch
-            try {
-                container.billRepo.addManualLine(api, sid, itemName, quantityText)
-                _loadError.value = null
-            } catch (e: ApiException) {
-                _loadError.value = e.message
-            }
+        launchApi { api ->
+            container.billRepo.addManualLine(api, sid, itemName, quantityText)
+            _loadError.value = null
         }
     }
 
     fun updateLineItem(lineId: String, quantityText: String?, priceOverride: String?, variantItemId: String?) {
         val sid = voice.state.value.session?.sessionId ?: return
-        viewModelScope.launch {
-            val api = buildApi() ?: return@launch
-            try {
-                container.billRepo.updateLine(api, sid, lineId, quantityText, priceOverride, variantItemId)
-                _loadError.value = null
-            } catch (e: ApiException) {
-                _loadError.value = e.message
-            }
+        launchApi { api ->
+            container.billRepo.updateLine(api, sid, lineId, quantityText, priceOverride, variantItemId)
+            _loadError.value = null
         }
     }
 
     fun deleteLineItem(lineId: String) {
         val sid = voice.state.value.session?.sessionId ?: return
-        viewModelScope.launch {
-            val api = buildApi() ?: return@launch
-            try {
-                container.billRepo.deleteLine(api, sid, lineId)
-                _loadError.value = null
-            } catch (e: ApiException) {
-                _loadError.value = e.message
-            }
+        launchApi { api ->
+            container.billRepo.deleteLine(api, sid, lineId)
+            _loadError.value = null
         }
     }
 
     fun undoLastItem() {
         val sid = voice.state.value.session?.sessionId ?: return
         val current = lines.value
-        viewModelScope.launch {
-            val api = buildApi() ?: return@launch
-            try {
-                container.billRepo.undoLastLine(api, sid, current)
-                _loadError.value = null
-            } catch (e: ApiException) {
-                _loadError.value = e.message
-            }
+        launchApi { api ->
+            container.billRepo.undoLastLine(api, sid, current)
+            _loadError.value = null
         }
     }
 
     fun registerAndAddItem(req: RegisterAndAddRequest) {
-        viewModelScope.launch {
-            val api = buildApi() ?: return@launch
-            try {
-                container.billRepo.registerAndAdd(api, req)
-                container.catalogRepo.refresh(api, force = true)
-                _loadError.value = null
-            } catch (e: ApiException) {
-                _loadError.value = e.message
-            }
+        launchApi { api ->
+            container.billRepo.registerAndAdd(api, req)
+            container.catalogRepo.refresh(api, force = true)
+            _loadError.value = null
         }
     }
 
     fun updateCustomerName(name: String) {
         val sid = voice.state.value.session?.sessionId ?: return
-        viewModelScope.launch {
-            val api = buildApi() ?: return@launch
-            try {
-                container.billRepo.updateCustomerName(api, sid, name)
-                _loadError.value = null
-            } catch (e: ApiException) {
-                _loadError.value = e.message
-            }
+        launchApi { api ->
+            container.billRepo.updateCustomerName(api, sid, name)
+            _loadError.value = null
         }
     }
 
     fun finalizeBill() {
         if (!voice.finalizeBill()) {
             val sid = voice.state.value.session?.sessionId ?: return
-            viewModelScope.launch {
-                val api = buildApi() ?: return@launch
-                runCatching { api.sessionAction("finalize", sessionId = sid) }
-                    .onFailure { _loadError.value = it.message }
+            launchApi { api ->
+                api.sessionAction("finalize", sessionId = sid)
             }
         }
     }
@@ -336,10 +345,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun reopenBill(tokenNumber: Int, sessionId: String? = null) {
         if (!voice.reopenBill(tokenNumber)) {
             val sid = sessionId ?: voice.state.value.session?.sessionId
-            viewModelScope.launch {
-                val api = buildApi() ?: return@launch
-                runCatching { api.sessionAction("reopen", sessionId = sid, tokenNumber = tokenNumber) }
-                    .onFailure { _loadError.value = it.message }
+            launchApi { api ->
+                api.sessionAction("reopen", sessionId = sid, tokenNumber = tokenNumber)
             }
         }
     }
@@ -366,11 +373,11 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     // Recent bills paging (P3.5)
     fun loadRecentBills(query: String = "", append: Boolean = false) {
+        val cursor = if (append) _recentBills.value.nextCursor else null
         viewModelScope.launch {
-            val api = buildApi() ?: return@launch
-            val cursor = if (append) _recentBills.value.nextCursor else null
             _recentBills.value = _recentBills.value.copy(loading = true, lastQuery = query)
-            try {
+            var succeeded = false
+            runApi { api ->
                 val tokenNum = query.toIntOrNull()
                 val page = container.billRepo.listSessions(
                     api = api,
@@ -386,9 +393,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     loading = false,
                     lastQuery = query,
                 )
-            } catch (e: ApiException) {
+                succeeded = true
+            }
+            if (!succeeded) {
                 _recentBills.value = _recentBills.value.copy(loading = false)
-                _loadError.value = e.message
             }
         }
     }
@@ -406,12 +414,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     private suspend fun refreshLines(sessionId: String) {
-        val api = buildApi() ?: return
-        try {
+        runApi(onError = { msg -> _loadError.value = "Could not load bill: $msg" }) { api ->
             container.billRepo.refreshLines(api, sessionId)
             _loadError.value = null
-        } catch (e: ApiException) {
-            _loadError.value = "Could not load bill: ${e.message}"
         }
     }
 }
