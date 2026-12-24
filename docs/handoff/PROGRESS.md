@@ -457,3 +457,11 @@ Newest entries go first. Each entry lists:
 - Gates: `gradlew test assembleDebug assembleStaging assembleRelease` successful (251 unit tests, 0 failures); `connectedDebugAndroidTest` on Pixel_10_Pro successful.
 - Emulator check with an offline test server: server off → "Cannot reach the server"; server started → billing opens by itself, marked "No voice"; server stopped → billing for a few seconds, then the connection page.
 - Not checked: a physical phone, the "No internet", wrong-PIN-limit and bad-address pages on a device (screen and unit tests only).
+
+### 2026-12-24 — S2 release clean-up
+- S2.1 done: test type errors fixed; `test:all` starts with `tsc --noEmit`.
+- S2.2 done: `/api/health/details` returns 503 when degraded, including an unconfigured database.
+- S2.3 done: checklist rewritten (real migration names, `kirana-server`, first-time setup), `.gcloudignore` added. Reviewed against `scripts/deploy.ps1` (dry run). The `gcloud` setup commands have not been run.
+- S2.4 **not verified**: Dockerfile ships production dependencies only, but the image has not been built (Docker Desktop not running). A production-only install on Windows served the page and API; `node_modules` was 163 MB there without the build-only SWC binary. The Dockerfile does not yet delete that binary; measure the image first.
+- S2.5 done: dev server uses `.next-dev`; a `pnpm build` while it ran left it working.
+- Found and fixed: production served `/api/health` frozen at build time; the server database client ignored `SUPABASE_URL`.
