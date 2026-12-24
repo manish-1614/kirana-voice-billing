@@ -75,12 +75,12 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | Q2.4 | B4: denied mic permission UX | Q0.2 | done | `58afb03` | unit + UI tests + 4 emulator screenshots |
 | Q2.4b | Mic permission gaps: dismissed dialog, first HOLD after restart | Q2.4 | done | `9b70204` | real auto-deny=4ms vs threshold=800ms; 241 unit, 4 screenshots |
 | Q2.5 | B5 + B9: connection status, Reconnect button, offline explanations | Q0.2 | done | `f3f7053` | 229 unit, 8 androidTest, 3 emulator screenshots |
-| Q2.6 | B6: header fits narrow phones | Q0.2 | done | `17c3218` | `HeaderNarrowPhoneTest` compiled (no device attached) |
+| Q2.6 | B6: header fits narrow phones | Q0.2 | done | `17c3218` | `HeaderNarrowPhoneTest` **passed** on `Pixel_10_Pro(AVD) - 17` |
 | Q2.7 | B7: live mic meter in Diag | Q0.2 | done | `17c3218` | `produceState` 66 ms loop on `@Volatile level` |
-| Q3.1 | Compose UI tests for every control on BillingScreen | Q2.1–Q2.7 | done | `17c3218` | `BillingScreenTest` compiled (no device attached to run `connectedDebugAndroidTest`) |
+| Q3.1 | Compose UI tests for every control on BillingScreen | Q2.1–Q2.7 | done | `17c3218` | `BillingScreenTest` **4/4 passed** on `Pixel_10_Pro(AVD) - 17` |
 | Q3.2 | [H] Owner runs the manual test script (Appendix A) on the emulator | Q3.1, Q1.2 | waiting-human | | |
-| Q4.1 | `staging` build type: optimized like release, debug-signed | Q3.1 | done | `e5e355c` | `assembleStaging` passed with R8 + debug signing |
-| Q4.2 | Smoothness audit: recompositions, frame timing, list performance | Q4.1 | todo | | needs emulator/device run |
+| Q4.1 | `staging` build type: optimized like release, debug-signed | Q3.1 | done | `e5e355c` | installed & verified in Mode A on `Pixel_10_Pro` (`docs/evidences/android/Q4.1/`): zero `SerializationException`/`ClassNotFoundException`, `Catalogue (30)` renders |
+| Q4.2 | Smoothness audit: recompositions, frame timing, list performance | Q4.1 | done | | cold start best-of-5 = **`521 ms`** (`754/673/521/624/584`); SwiftShader emulator `gfxinfo`: 256 frames, p50 22ms, p90 38ms, p99 150ms (22.66% janky) — re-measure on real phone in Q6.4 |
 | Q4.3 | Baseline Profile (optional; only if Q4.2 shows slow start or jank) | Q4.2 | todo | | |
 | Q5.1 | Docker image fixes (D1–D3) and a local image build | Q0.2 | done | `6e37d49` | `node:22-alpine`, `pnpm@11.8.0`, `next.config.mjs`+`tsconfig.json`+`pnpm-workspace.yaml` in runner, `kirana-server:local` `807MB` |
 | Q5.2 | [H] Owner decisions: min-instances, region, Supabase plan | Q5.1 | waiting-human | | |
@@ -180,6 +180,22 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-24 — Emulator UI Gate (`connectedDebugAndroidTest`) + Staging Mode A (`Q4.1`/`Q4.2`) + Final Review Fixes
+- Additional diff review fixes:
+  - `lib/tool-dispatcher.ts`: added `similarity >= 0.85` near-match check to `prepareCatalogConfirmation` (Supabase path) and guarded `registerCatalogItemAndAddLine` against `unitType: 'g'` without `perQuantityText` and rates outside `1–100000`.
+  - `app/api/catalog/items/route.ts` & `app/api/health/details/route.ts`: removed `'1234'` fallback in `NODE_ENV=production` (returns 503 if `SHOP_PIN` missing).
+  - `scripts/deploy.ps1` & `docs/cloud-run-release-checklist.md`: dropped unused `NEXT_PUBLIC_SUPABASE_ANON_KEY` from required Cloud Run secrets.
+- Ran:
+  - **WEB** (`pnpm test:all`, blanked external keys): exit `0` (all 29 suites + 5 golden fixtures passed; includes new Test 40b `g` guard).
+  - **UI** (`.\gradlew.bat connectedDebugAndroidTest` on `Pixel_10_Pro(AVD) - 17`): `BUILD SUCCESSFUL in 1m 9s` — **`16/16` passed, 0 failures, 0 errors, 0 skipped** (`AmbiguityBannerTest` 2/2, `BillingScreenTest` 4/4, `CatalogConfirmationCardTest` 1/1, `CatalogSheetTest` 1/1, `ConnectionStatusUiTest` 1/1, `HeaderNarrowPhoneTest` 1/1, `MicBlockedNoticeTest` 1/1, `PinScreenAddressTest` 1/1, `TalkButtonGestureTest` 4/4).
+  - **Q4.1 / Q4.2 Staging (`app-staging.apk` on `Pixel_10_Pro`, Mode A port 3001 forwarded to emulator 3000)**:
+    - Screenshots saved in `docs/evidences/android/Q4.1/` (`staging-pin.png`, `staging-billing.png`, `staging-added-line.png`, `staging-catalogue.png`).
+    - Zero `SerializationException`, `ClassNotFoundException`, or app crashes in logcat (only unrelated emulator `android.hardware.uwb-service` HAL abort).
+    - Cold start (5 runs): `754 ms`, `673 ms`, `521 ms`, `624 ms`, `584 ms` → **best of 5 = `521 ms`** (target `< 1500 ms`).
+    - `gfxinfo` (SwiftShader software GPU, 256 frames across launch + manual search + Catalogue sheet): `58` janky (`22.66%`), p50 `22ms`, p90 `38ms`, p99 `150ms`.
+- Open checkpoints: `R1.0`, `R1.7`, `R2.3`, `Q3.2`, `R4.1`, `R4.2`, `R4.6`, `Q5.2`, `Q5.4`, `Q5.5`, `Q6.2`, `Q6.4`, `R7`.
+- Next: Owner executes the `[H]` checkpoints starting with **R1.0**, **R4.1**, **R4.2**, **R1.7**, **Q5.2/Q5.4/Q5.5**, and **Q6.2/Q6.4**.
 
 ### 2026-12-24 — Production Plan Autonomous Execution (R1–R6 engineering tasks)
 - Completed all non-`[H]` engineering tasks across R1–R6 (17 commits on `android/quality`, `4065cdb`..`8308655`) plus an independent read-only diff review (`91a4f4be`) whose blocker/high/medium findings were fixed in `8308655`:

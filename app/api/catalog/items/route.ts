@@ -9,7 +9,10 @@ import {
 } from '@/lib/catalog-admin';
 
 function checkPin(req: NextRequest): NextResponse | null {
-  const expectedPin = process.env.SHOP_PIN || '1234';
+  const expectedPin = process.env.SHOP_PIN || (process.env.NODE_ENV === 'production' ? '' : '1234');
+  if (!expectedPin) {
+    return NextResponse.json({ error: 'Server PIN is not configured' }, { status: 503 });
+  }
   const providedPin = req.headers.get('x-shop-pin');
   if (!pinsMatch(providedPin, expectedPin)) {
     return NextResponse.json({ error: 'Unauthorized: Invalid Shop PIN' }, { status: 401 });

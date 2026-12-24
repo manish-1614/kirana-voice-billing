@@ -919,6 +919,16 @@ async function runTests() {
   assert(res40.status === 'error', 'Finalized bill must reject registerCatalogItemAndAddLine');
   console.log('✅ Test 40 Passed: registerCatalogItemAndAddLine is rejected fail-closed on finalized bills.');
 
+  const res40b = await registerCatalogItemAndAddLine({
+    canonicalName: 'Legacy Gram Item',
+    sellingMode: 'fixed_unit',
+    unitType: 'g',
+    price: 25,
+    quantity: 1,
+  }, addAndBillSession, null);
+  assert(res40b.status === 'error', 'registerCatalogItemAndAddLine must reject unit g without perQuantityText');
+  console.log('✅ Test 40b Passed: registerCatalogItemAndAddLine rejects unit g without perQuantityText.');
+
   // Test 41 (R1.2): Owner phrase pack-price register_catalog_item ("gota sarso ko database me add karo, Rs. 25 ka 250g")
   const res41 = await dispatchToolCall('register_catalog_item', {
     item_name: 'Gota Sarso',

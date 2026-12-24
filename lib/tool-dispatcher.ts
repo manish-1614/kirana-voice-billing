@@ -2026,6 +2026,18 @@ export async function registerCatalogItemAndAddLine(
     cleanPrice = rateRes.rate;
     cleanUnitType = rateRes.unit;
     cleanSellingMode = rateRes.sellingMode;
+  } else if (String(cleanUnitType).toLowerCase() === 'g') {
+    return {
+      status: 'error',
+      message: 'Unit "g" requires a pack weight (e.g. "250g"). New catalog items are stored per kg.',
+      earcon: 'warning',
+    };
+  } else if (cleanPrice < 1 || cleanPrice > 100000) {
+    return {
+      status: 'error',
+      message: `Price ₹${cleanPrice} is outside the allowed range (₹1–₹100000).`,
+      earcon: 'warning',
+    };
   }
 
   if (!cleanName) {
@@ -2338,6 +2350,24 @@ export async function prepareCatalogConfirmation(
           message: `Alias "${cleanAlias}" is already mapped to "${matchedName}".`,
           earcon: 'warning',
         };
+      }
+
+      // Near-match check matching migration 11 (similarity >= 0.85) so typos fail before showing the Save card
+      const { data: allDbAliases } = await supabase
+        .from('item_aliases')
+        .select('alias_text, items(canonical_name)');
+
+      if (allDbAliases && allDbAliases.length > 0) {
+        for (const row of allDbAliases) {
+          if (row.alias_text && trigramSimilarity(row.alias_text, cleanAlias) >= 0.85) {
+            const matchedName = (row as any).items?.canonical_name || 'an existing item';
+            return {
+              status: 'error',
+              message: `Spoken alias "${cleanAlias}" is too similar to existing alias "${row.alias_text}" for "${matchedName}".`,
+              earcon: 'warning',
+            };
+          }
+        }
       }
     } else {
       const allItems = getAllCatalogItems();

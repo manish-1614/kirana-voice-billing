@@ -58,7 +58,7 @@ gcloud run deploy kirana-server \
   --cpu=1 \
   --timeout=3600 \
   --set-env-vars="NODE_ENV=production" \
-  --set-secrets="SHOP_PIN=SHOP_PIN:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest,SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,NEXT_PUBLIC_SUPABASE_URL=NEXT_PUBLIC_SUPABASE_URL:latest,NEXT_PUBLIC_SUPABASE_ANON_KEY=NEXT_PUBLIC_SUPABASE_ANON_KEY:latest"
+  --set-secrets="SHOP_PIN=SHOP_PIN:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest,SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,NEXT_PUBLIC_SUPABASE_URL=NEXT_PUBLIC_SUPABASE_URL:latest"
 ```
 > Keep `--min-instances=0` for low cost (request-based billing) or set `1` during shop hours if cold-start delay is unwanted. Always keep `--max-instances=1`.
 
