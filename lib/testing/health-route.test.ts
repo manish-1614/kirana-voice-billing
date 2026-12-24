@@ -74,13 +74,13 @@ export async function runHealthRouteTests() {
     assert(prodDefaultPin.errors.some((e) => e.includes('SHOP_PIN')), 'Error must mention SHOP_PIN');
 
     // C: In prod mode, missing GEMINI_API_KEY must fail
-    process.env.SHOP_PIN = '9876';
+    process.env.SHOP_PIN = '987654';
     delete process.env.GEMINI_API_KEY;
     const prodMissingGemini = validateEnvironment(true);
     assert(prodMissingGemini.valid === false, 'Production must reject missing GEMINI_API_KEY');
 
     // D: In prod mode, valid configuration passes
-    process.env.SHOP_PIN = '9876';
+    process.env.SHOP_PIN = '987654';
     process.env.GEMINI_API_KEY = 'valid-gemini-key';
     process.env.SUPABASE_URL = 'https://valid-project.supabase.co';
     process.env.SUPABASE_SERVICE_ROLE_KEY = 'valid-service-role-key';

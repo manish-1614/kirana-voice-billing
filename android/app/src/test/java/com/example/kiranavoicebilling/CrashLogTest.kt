@@ -1,6 +1,5 @@
 package com.example.kiranavoicebilling
 
-import androidx.test.core.app.ApplicationProvider
 import com.example.kiranavoicebilling.diag.CrashLog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 class CrashLogTest {
@@ -25,7 +25,7 @@ class CrashLogTest {
 
     @Test
     fun recordReadAndClearWorkLocally() {
-        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val ctx = RuntimeEnvironment.getApplication()
         CrashLog.clear(ctx)
         assertNull(CrashLog.read(ctx))
 
