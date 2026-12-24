@@ -21,6 +21,7 @@ import { EarconType } from './audio/earcon';
 import { CatalogItem, addDynamicCatalogItem, clearDynamicCatalogItems, getAllCatalogItems } from './catalog-data';
 import { claimPendingConfirmation } from './pending-item-confirmations';
 import { calculateLineTotal, inferSellingMode, SellingMode } from './billing/pricing';
+import { resolveCatalogRate } from './billing/catalog-rate';
 
 // Shared in-memory store for fallback/offline/test mode
 export interface InMemorySessionRecord extends SessionContext {
@@ -89,7 +90,7 @@ export interface ToolExecutionResult {
 export const GEMINI_TOOL_DECLARATIONS = [
   {
     name: 'add_line_item',
-    description: 'Append a priced line item to the active bill when the shopkeeper names one item and a customer purchase quantity. Do NOT call this if the shopkeeper specifies a unit rate to add or register a product (e.g. "120 rupya kilo add karo", "urad dal ko add karo - 120 rupya kilo") — call register_catalog_item instead.',
+    description: 'Append a priced line item to the active bill when the shopkeeper names one item and a customer purchase quantity (e.g. "gota sarso 25 ka 250g" WITHOUT an add/register verb is a bill line). Do NOT call this if the shopkeeper says "database me add karo", "add karo", "register karo", "daal do", or "jod do" with a unit rate or pack price (e.g. "gota sarso ko database me add karo, Rs. 25 ka 250g") — call register_catalog_item instead.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -130,7 +131,7 @@ export const GEMINI_TOOL_DECLARATIONS = [
   },
   {
     name: 'update_catalog_price',
-    description: 'Permanently update an item\'s catalog price on an explicit rate-change command (e.g. "chini ka rate 75 karo").',
+    description: 'Permanently update an item\'s catalog price on an explicit rate-change command, including pack prices (e.g. "chini ka rate 75 karo", "sarso ka rate 30 rupaye paav karo"). Pass new_price and optional per_quantity_text as spoken; never calculate unit rates yourself.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -140,7 +141,11 @@ export const GEMINI_TOOL_DECLARATIONS = [
         },
         new_price: {
           type: 'STRING',
-          description: 'New numeric price or spoken number phrase per canonical unit (e.g. "75", "nabbe", "pachpan").',
+          description: 'New numeric price or spoken number phrase (e.g. "75", "30 rupaye", "nabbe", "pachpan").',
+        },
+        per_quantity_text: {
+          type: 'STRING',
+          description: 'Optional pack/quantity phrase when quoted as a pack rate (e.g. "paav", "250g", "aadha kilo", "500 ml", "2 piece"). Omit when the price is already per canonical unit. Pass as spoken; do not calculate.',
         },
       },
       required: ['item_name', 'new_price'],
@@ -200,13 +205,13 @@ export const GEMINI_TOOL_DECLARATIONS = [
   },
   {
     name: 'register_catalog_item',
-    description: 'Register a new grocery item into the store catalog with its canonical name, unit price, and unit type when the shopkeeper states a product name with a unit rate to add or register (e.g. "urad dal ko add karo - 120 rupya kilo", "urad dal ko add karo 120 rupya kilo", "urad dal 120 rupya kilo add karo", "naya item register karo urad dal 120 rupaye kilo"), even if a customer bill is currently active. Do NOT call this for billing an item with a customer purchase quantity (e.g. "urad dal 1 kilo").',
+    description: 'Register a new grocery item into the store catalog with its canonical name, price, optional pack quantity, and unit type when the shopkeeper uses an add/register verb ("add karo", "database me add karo", "register karo", "daal do", "jod do") with a unit rate or pack price — e.g. "gota sarso ko database me add karo, Rs. 25 ka 250g", "urad dal ko add karo 120 rupya kilo", "naya item register karo urad dal 120 rupaye kilo" — even if a customer bill is currently active. "X ka Y gram" WITH an add/register verb is a catalog command; WITHOUT one it is a bill line (add_line_item). Never calculate per-kg rates yourself: pass price_text and per_quantity_text exactly as spoken.',
     parameters: {
       type: 'OBJECT',
       properties: {
         item_name: {
           type: 'STRING',
-          description: 'Spoken canonical item name, romanized Hinglish (e.g. "urad dal", "besan", "surf excel 1kg").',
+          description: 'Spoken canonical item name, romanized Hinglish (e.g. "gota sarso", "urad dal", "besan", "surf excel 1kg").',
         },
         alias_text: {
           type: 'STRING',
@@ -214,7 +219,11 @@ export const GEMINI_TOOL_DECLARATIONS = [
         },
         price_text: {
           type: 'STRING',
-          description: 'Spoken unit price or phrase (e.g. "120", "120 rupya", "sau rupaye"). Must be greater than 0.',
+          description: 'Spoken price for the unit or pack (e.g. "25", "120", "120 rupya", "sau rupaye"). Must be greater than 0.',
+        },
+        per_quantity_text: {
+          type: 'STRING',
+          description: 'Optional pack/quantity phrase when the price is for a pack rather than 1 unit (e.g. "250g", "paav", "aadha kilo", "100 gram", "500 ml", "2 piece"). Pass as spoken; the server computes the canonical unit rate.',
         },
         unit_type: {
           type: 'STRING',
@@ -1191,7 +1200,7 @@ function isSchemaCacheMissingFunction(error: any): boolean {
  * Handler 3: update_catalog_price (with price_history audit trail)
  */
 async function handleUpdateCatalogPrice(
-  args: { item_name: string; new_price: number | string },
+  args: { item_name: string; new_price: number | string; per_quantity_text?: string },
   context: SessionContext,
   supabase: any
 ): Promise<ToolExecutionResult> {
@@ -1204,18 +1213,17 @@ async function handleUpdateCatalogPrice(
     };
   }
 
-  const parsePriceRes = parsePricePhrase(args.new_price);
-  if (!parsePriceRes.valid) {
-    return {
-      status: 'error',
-      message: `Invalid rate: "${args.new_price}". ${parsePriceRes.error || ''}`,
-      earcon: 'warning',
-    };
-  }
-  const newPrice = parsePriceRes.price!;
-
   const resolveRes = await resolveItem(cleanItemName, { supabaseClient: supabase });
   if (resolveRes.status !== 'ok' || !resolveRes.item) {
+    // Still validate bare price phrase when item not found? Keep clear error
+    const preCheck = parsePricePhrase(args.new_price);
+    if (!preCheck.valid) {
+      return {
+        status: 'error',
+        message: `Invalid rate: "${args.new_price}". ${preCheck.error || ''}`,
+        earcon: 'warning',
+      };
+    }
     return {
       status: resolveRes.status,
       message: `Cannot update rate: item "${cleanItemName}" not found`,
@@ -1224,6 +1232,21 @@ async function handleUpdateCatalogPrice(
   }
 
   const item = resolveRes.item;
+  const rateRes = resolveCatalogRate({
+    priceText: args.new_price,
+    perQuantityText: args.per_quantity_text,
+    unitType: item.unit_type,
+    category: (item as any).category,
+  });
+  if (!rateRes.ok) {
+    return {
+      status: rateRes.code === 'UNIT_MISMATCH' ? 'unit_mismatch' : 'error',
+      message: `Invalid rate: ${rateRes.error}`,
+      earcon: 'warning',
+    };
+  }
+  const newPrice = rateRes.rate;
+  const packLabel = rateRes.packLabel;
   const oldPrice = (!supabase && IN_MEMORY_CATALOG_PRICES.has(item.id))
     ? IN_MEMORY_CATALOG_PRICES.get(item.id)!
     : item.current_price;
@@ -1370,13 +1393,14 @@ async function handleUpdateCatalogPrice(
 
   return {
     status: 'ok',
-    message: `Updated catalog price of ${item.canonical_name} from Rs ${oldPrice} to Rs ${newPrice}/${item.unit_type}`,
+    message: `Updated catalog price of ${item.canonical_name} from Rs ${oldPrice} to Rs ${newPrice}/${item.unit_type}${packLabel ? ` (${packLabel})` : ''}`,
     earcon: 'chime',
     data: {
       canonical_name: item.canonical_name,
       old_price: oldPrice,
       new_price: newPrice,
       unit: item.unit_type,
+      ...(packLabel ? { pack_label: packLabel } : {}),
     },
   };
 }
@@ -1583,6 +1607,7 @@ export interface RegisterCatalogItemArgs {
   item_name: string;
   alias_text?: string;
   price_text: string | number;
+  per_quantity_text?: string;
   unit_type: string;
   category?: string;
 }
@@ -1606,16 +1631,6 @@ async function handleRegisterCatalogItem(
     };
   }
 
-  const cleanUnitType = (args?.unit_type || '').trim().toLowerCase();
-  const validUnits = ['kg', 'g', 'litre', 'piece', 'packet'];
-  if (!validUnits.includes(cleanUnitType)) {
-    return {
-      status: 'unit_mismatch',
-      message: `Invalid unit type "${args?.unit_type}". Must be one of: kg, g, litre, piece, packet.`,
-      earcon: 'warning',
-    };
-  }
-
   if (args?.price_text === undefined || args?.price_text === null) {
     return {
       status: 'error',
@@ -1624,15 +1639,25 @@ async function handleRegisterCatalogItem(
     };
   }
 
-  const parsePriceRes = parsePricePhrase(args.price_text);
-  if (!parsePriceRes.valid || !parsePriceRes.price || parsePriceRes.price <= 0) {
+  const rateRes = resolveCatalogRate({
+    priceText: args.price_text,
+    perQuantityText: args.per_quantity_text,
+    unitType: args.unit_type,
+    category: args.category,
+  });
+  if (!rateRes.ok) {
+    const isUnitErr = rateRes.code === 'INVALID_UNIT' || rateRes.code === 'UNIT_MISMATCH' || rateRes.code === 'MISSING_UNIT';
     return {
-      status: 'error',
-      message: `Invalid rate: "${args.price_text}". Rate must be greater than zero.`,
+      status: isUnitErr ? 'unit_mismatch' : 'error',
+      message: rateRes.error,
       earcon: 'warning',
     };
   }
-  const cleanPrice = parsePriceRes.price;
+
+  const cleanUnitType = rateRes.unit;
+  const cleanPrice = rateRes.rate;
+  const cleanSellingMode = rateRes.sellingMode;
+  const packLabel = rateRes.packLabel;
   const cleanAlias = (args.alias_text || cleanItemName).trim().toLowerCase();
 
   if (supabase) {
@@ -1652,14 +1677,19 @@ async function handleRegisterCatalogItem(
         // 1. Check canonical duplicate (case-insensitive)
         const { data: existingCanonical } = await supabase
           .from('items')
-          .select('id, canonical_name')
+          .select('id, canonical_name, unit_type, current_price')
           .ilike('canonical_name', cleanItemName)
           .maybeSingle();
 
         if (existingCanonical) {
+          const existingPrice = existingCanonical.current_price;
+          const existingUnit = existingCanonical.unit_type || cleanUnitType;
+          const msg = existingPrice !== undefined
+            ? `${existingCanonical.canonical_name} already exists at ₹${existingPrice}/${existingUnit}. Say 'rate … karo' to change it.`
+            : `Item "${existingCanonical.canonical_name}" already exists in catalog.`;
           return {
             status: 'error',
-            message: `Item "${existingCanonical.canonical_name}" already exists in catalog.`,
+            message: msg,
             earcon: 'warning',
           };
         }
@@ -1705,6 +1735,7 @@ async function handleRegisterCatalogItem(
             canonical_name: cleanItemName,
             unit_type: cleanUnitType,
             current_price: cleanPrice,
+            selling_mode: cleanSellingMode,
             category: args.category || 'General',
           })
           .select('id, canonical_name, unit_type, current_price')
@@ -1753,22 +1784,44 @@ async function handleRegisterCatalogItem(
           canonical_name: cleanItemName,
           unit_type: cleanUnitType as CatalogUnitType,
           current_price: cleanPrice,
+          selling_mode: cleanSellingMode,
           category: args.category || 'General',
           aliases: [cleanAlias],
         });
 
         return {
           status: 'ok',
-          message: `Registered "${cleanItemName}" at Rs ${cleanPrice}/${cleanUnitType}`,
+          message: `Registered "${cleanItemName}" at Rs ${cleanPrice}/${cleanUnitType}${packLabel ? ` (${packLabel})` : ''}`,
           earcon: 'chime',
           data: {
             item_id: newItemId,
             canonical_name: cleanItemName,
             unit_type: cleanUnitType,
             current_price: cleanPrice,
+            selling_mode: cleanSellingMode,
             alias_text: cleanAlias,
+            ...(packLabel ? { pack_label: packLabel } : {}),
           },
         };
+      }
+
+      if (typeof error.message === 'string' && error.message.includes('ITEM_ALREADY_EXISTS')) {
+        try {
+          const { data: existingDup } = await supabase
+            .from('items')
+            .select('canonical_name, unit_type, current_price')
+            .ilike('canonical_name', cleanItemName)
+            .maybeSingle();
+          if (existingDup) {
+            return {
+              status: 'error',
+              message: `${existingDup.canonical_name} already exists at ₹${existingDup.current_price}/${existingDup.unit_type}. Say 'rate … karo' to change it.`,
+              earcon: 'warning',
+            };
+          }
+        } catch {
+          // fall through to generic RPC error message
+        }
       }
 
       return {
@@ -1787,20 +1840,23 @@ async function handleRegisterCatalogItem(
       canonical_name: cleanItemName,
       unit_type: cleanUnitType as CatalogUnitType,
       current_price: cleanPrice,
+      selling_mode: cleanSellingMode,
       category: args.category || 'General',
       aliases: [cleanAlias],
     });
 
     return {
       status: 'ok',
-      message: `Registered "${cleanItemName}" at Rs ${cleanPrice}/${cleanUnitType}`,
+      message: `Registered "${cleanItemName}" at Rs ${cleanPrice}/${cleanUnitType}${packLabel ? ` (${packLabel})` : ''}`,
       earcon: 'chime',
       data: {
         item_id: registeredId,
         canonical_name: cleanItemName,
         unit_type: cleanUnitType,
         current_price: cleanPrice,
+        selling_mode: cleanSellingMode,
         alias_text: cleanAlias,
+        ...(packLabel ? { pack_label: packLabel } : {}),
       },
     };
   }
@@ -1813,9 +1869,10 @@ async function handleRegisterCatalogItem(
     (i) => i.canonical_name.toLowerCase() === cleanItemName.toLowerCase()
   );
   if (existingName) {
+    const existingPrice = IN_MEMORY_CATALOG_PRICES.get(existingName.id) ?? existingName.current_price;
     return {
       status: 'error',
-      message: `Item "${cleanItemName}" already exists in catalog.`,
+      message: `${existingName.canonical_name} already exists at ₹${existingPrice}/${existingName.unit_type}. Say 'rate … karo' to change it.`,
       earcon: 'warning',
     };
   }
@@ -1851,6 +1908,7 @@ async function handleRegisterCatalogItem(
     canonical_name: cleanItemName,
     unit_type: cleanUnitType as CatalogUnitType,
     current_price: cleanPrice,
+    selling_mode: cleanSellingMode,
     category: args.category || 'General',
     aliases: [cleanAlias],
   };
@@ -1862,14 +1920,16 @@ async function handleRegisterCatalogItem(
 
   return {
     status: 'ok',
-    message: `Registered "${cleanItemName}" at Rs ${cleanPrice}/${cleanUnitType}`,
+    message: `Registered "${cleanItemName}" at Rs ${cleanPrice}/${cleanUnitType}${packLabel ? ` (${packLabel})` : ''}`,
     earcon: 'chime',
     data: {
       item_id: newId,
       canonical_name: cleanItemName,
       unit_type: cleanUnitType,
       current_price: cleanPrice,
+      selling_mode: cleanSellingMode,
       alias_text: cleanAlias,
+      ...(packLabel ? { pack_label: packLabel } : {}),
     },
   };
 }
@@ -1880,6 +1940,7 @@ export interface RegisterAndAddLineParams {
   sellingMode: 'loose_weight' | 'fixed_unit';
   unitType: CatalogUnitType;
   price: number;
+  perQuantityText?: string;
   quantity: number;
   spokenQuantityLabel?: string;
   category?: string;
@@ -1932,10 +1993,25 @@ export async function registerCatalogItemAndAddLine(
   // 2. Validate input fields
   const cleanName = (params.canonicalName || '').trim();
   const cleanAlias = (params.aliasText || cleanName).trim().toLowerCase();
-  const cleanSellingMode = params.sellingMode || inferSellingMode(params.unitType, params.category);
-  const cleanUnitType = params.unitType;
-  const cleanPrice = Number(params.price);
+  let cleanSellingMode = params.sellingMode || inferSellingMode(params.unitType, params.category);
+  let cleanUnitType = params.unitType;
+  let cleanPrice = Number(params.price);
   const cleanQuantity = Number(params.quantity);
+
+  if (params.perQuantityText && params.perQuantityText.trim()) {
+    const rateRes = resolveCatalogRate({
+      priceText: params.price,
+      perQuantityText: params.perQuantityText,
+      unitType: params.unitType,
+      category: params.category,
+    });
+    if (!rateRes.ok) {
+      return { status: 'error', message: rateRes.error, earcon: 'warning' };
+    }
+    cleanPrice = rateRes.rate;
+    cleanUnitType = rateRes.unit;
+    cleanSellingMode = rateRes.sellingMode;
+  }
 
   if (!cleanName) {
     return { status: 'error', message: 'Item name cannot be empty.', earcon: 'warning' };

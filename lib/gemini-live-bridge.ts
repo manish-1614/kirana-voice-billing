@@ -27,6 +27,7 @@ import { planToolCallBatch, PlannedToolCall } from './tool-call-batch';
 import { registerPendingConfirmation } from './pending-item-confirmations';
 import { normalizeHinglish } from './item-resolver';
 import { coercePriceOverride } from './price-parser';
+import { resolveCatalogRate } from './billing/catalog-rate';
 
 export interface GeminiBridgeOptions {
   apiKey: string;
@@ -193,11 +194,11 @@ export class GeminiLiveBridge {
                 '2. Pass price_override only if a specific sale rate is quoted for that item ("chini aadha kilo, 70 rupaye me lagao", "atta ek kilo, rate 35"). In multi-item bursts, attach each spoken price_override strictly to the item it describes. Pass price_override as spoken (e.g. "70", "nabbe", "rate 35"). Do not carry an override across calls.',
                 '3. Corrections to the last row ("chini nahi, aata", "quantity 1 kilo karo", "wo hata do") -> edit_last_line_item.',
                 '4. "total batao" / "bill complete" -> close_bill.',
-                '5. "chini ka rate 75 karo" (explicit permanent catalog rate change for an existing item) -> update_catalog_price. Never confuse a one-sale negotiated rate with a permanent catalog update.',
+                '5. "chini ka rate 75 karo" or "sarso ka rate 30 rupaye paav karo" (explicit permanent catalog rate change for an existing item) -> update_catalog_price. Pass new_price and optional per_quantity_text as spoken; never calculate unit rates yourself. Never confuse a one-sale negotiated rate with a permanent catalog update.',
                 '6. "token 12 kholo" -> open_session. "naya bill" -> start_new_bill.',
                 '7. Output item_name and quantity_text in Roman script (Hinglish), never Devanagari. Pass quantity_text and price_override exactly as spoken; do not convert or compute numbers.',
                 '8. Never speak conversational filler; the screen and audio cues are the response.',
-                '9. Catalog registration commands (e.g. "urad dal ko add karo - 120 rupya kilo", "urad dal ko add karo 120 rupya kilo", "urad dal 120 rupya kilo add karo", "naya item register karo urad dal 120 rupaye kilo"): Whenever the utterance specifies an item name, a unit price rate (e.g. "120 rupya kilo", "80 rupaye litre", "10 rupya packet"), and an add/register verb ("add karo", "register karo", "jodo"), ALWAYS call register_catalog_item with item_name, price_text, and unit_type, even if a customer bill is currently active. Do NOT call add_line_item for these. Registering an item only updates the catalog; it does not add a line item to the active bill.',
+                '9. Catalog registration commands (e.g. "gota sarso ko database me add karo, Rs. 25 ka 250g", "urad dal ko add karo - 120 rupya kilo", "naya item register karo urad dal 120 rupaye kilo", "jeera 50 ka 100 gram daal do", "sarso 30 rupaye paav jod do"): Whenever the utterance specifies an item name, a unit rate or pack price, and an add/register verb ("add karo", "database me add karo", "register karo", "daal do", "jod do"), ALWAYS call register_catalog_item with item_name, price_text, optional per_quantity_text, and unit_type, even if a customer bill is currently active. "X ka Y gram" WITH an add/register verb is a catalog command; WITHOUT one it is a bill line (add_line_item). Never calculate per-kg rates yourself: pass price_text and per_quantity_text exactly as spoken. Registering an item only updates the catalog; it does not add a line item to the active bill.',
                 '10. Catalog merges or deletions require explicit PIN verification and owner confirmation. Never execute automatic unverified catalog item merges or deletions over voice.',
               ].join('\n'),
             },
@@ -870,16 +871,40 @@ export class GeminiLiveBridge {
         return `"${args.item_name} ${args.quantity_text}"` + (args.price_override ? ` at ₹${args.price_override}` : '');
       case 'edit_last_line_item':
         return `Correction: ${args.correction_type} ${args.new_value || ''}`.trim();
-      case 'update_catalog_price':
+      case 'update_catalog_price': {
+        if (args.per_quantity_text) {
+          const rateRes = resolveCatalogRate({
+            priceText: args.new_price,
+            perQuantityText: args.per_quantity_text,
+            unitType: args.unit_type || 'kg',
+          });
+          if (rateRes.ok) {
+            return `Rate change: "${args.item_name}" to ₹${rateRes.rate}/${rateRes.unit}${rateRes.packLabel ? ` (${rateRes.packLabel})` : ''}`;
+          }
+          return `Rate change: "${args.item_name}" to ₹${args.new_price} per ${args.per_quantity_text}`;
+        }
         return `Rate change: "${args.item_name}" to ₹${args.new_price}`;
+      }
       case 'close_bill':
         return '"total batao" (Close Bill)';
       case 'open_session':
         return `"token ${args.token_number} kholo"`;
       case 'start_new_bill':
         return '"naya bill" (New Bill)';
-      case 'register_catalog_item':
+      case 'register_catalog_item': {
+        if (args.per_quantity_text) {
+          const rateRes = resolveCatalogRate({
+            priceText: args.price_text,
+            perQuantityText: args.per_quantity_text,
+            unitType: args.unit_type || 'kg',
+          });
+          if (rateRes.ok) {
+            return `Register: "${args.item_name}" at ₹${rateRes.rate}/${rateRes.unit}${rateRes.packLabel ? ` (${rateRes.packLabel})` : ''}`;
+          }
+          return `Register: "${args.item_name}" at ₹${args.price_text} per ${args.per_quantity_text}`;
+        }
         return `Register: "${args.item_name}" at ₹${args.price_text}/${args.unit_type || 'kg'}`;
+      }
       default:
         return `${toolName}`;
     }

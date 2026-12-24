@@ -919,7 +919,45 @@ async function runTests() {
   assert(res40.status === 'error', 'Finalized bill must reject registerCatalogItemAndAddLine');
   console.log('✅ Test 40 Passed: registerCatalogItemAndAddLine is rejected fail-closed on finalized bills.');
 
-  console.log('\n🎉 ALL 40 TOOL DISPATCHER TESTS PASSED SUCCESSFULLY!\n');
+  // Test 41 (R1.2): Owner phrase pack-price register_catalog_item ("gota sarso ko database me add karo, Rs. 25 ka 250g")
+  const res41 = await dispatchToolCall('register_catalog_item', {
+    item_name: 'Gota Sarso',
+    unit_type: 'g',
+    price_text: '25',
+    per_quantity_text: '250g',
+  }, regSession, null);
+  assert(res41.status === 'ok', `Expected ok, got ${res41.status}: ${res41.message}`);
+  assert(res41.data.current_price === 100, `Expected ₹100/kg, got ₹${res41.data.current_price}`);
+  assert(res41.data.unit_type === 'kg', `Expected unit 'kg' (never 'g'), got '${res41.data.unit_type}'`);
+  assert(res41.data.selling_mode === 'loose_weight', `Expected 'loose_weight', got '${res41.data.selling_mode}'`);
+  assert(res41.data.pack_label === '₹25 per 250g', `Expected pack_label '₹25 per 250g', got '${res41.data.pack_label}'`);
+  console.log('✅ Test 41 Passed: pack-price register_catalog_item computes ₹100/kg and converts g -> kg.');
+
+  // Test 42 (R1.2): Duplicate message tells operator existing rate and how to change it
+  const res42 = await dispatchToolCall('register_catalog_item', {
+    item_name: 'Gota Sarso',
+    unit_type: 'kg',
+    price_text: '120',
+  }, regSession, null);
+  assert(res42.status === 'error', 'Duplicate item must fail');
+  assert(
+    res42.message === "Gota Sarso already exists at ₹100/kg. Say 'rate … karo' to change it.",
+    `Unexpected duplicate message: ${res42.message}`
+  );
+  console.log('✅ Test 42 Passed: duplicate registration returns helpful existing-rate message.');
+
+  // Test 43 (R1.2): Pack-price update_catalog_price ("sarso ka rate 30 rupaye paav karo")
+  const res43 = await dispatchToolCall('update_catalog_price', {
+    item_name: 'Gota Sarso',
+    new_price: '30 rupaye',
+    per_quantity_text: 'paav',
+  }, regSession, null);
+  assert(res43.status === 'ok', `Expected ok, got ${res43.status}: ${res43.message}`);
+  assert(res43.data.new_price === 120, `Expected ₹120/kg, got ₹${res43.data.new_price}`);
+  assert(res43.data.pack_label === '₹30 rupaye per paav' || res43.data.pack_label === '₹30 per paav', `Unexpected pack_label: ${res43.data.pack_label}`);
+  console.log('✅ Test 43 Passed: pack-price update_catalog_price computes ₹120/kg from ₹30 per paav.');
+
+  console.log('\n🎉 ALL 43 TOOL DISPATCHER TESTS PASSED SUCCESSFULLY!\n');
 }
 
 runTests().catch((err) => {

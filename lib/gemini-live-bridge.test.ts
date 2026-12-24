@@ -288,7 +288,10 @@ export async function runBridgeTests() {
   closingGeminiWs.close();
   assert((bridgeForClose as any).isGeminiReady === false, 'isGeminiReady must be reset to false on socket close');
   bridgeForClose.destroy();
-  function createTestBridge(sessionId = 'test-session-123') {
+  function createTestBridge(
+    sessionId = 'test-session-123',
+    dispatcher?: (toolName: string, args: any, context: SessionContext) => Promise<any>
+  ) {
     const clientWs = new MockWs();
     const geminiWs = new MockWs();
     const sessionCtx: SessionContext = {
@@ -302,6 +305,7 @@ export async function runBridgeTests() {
       clientWs: clientWs as any,
       sessionContext: sessionCtx,
       geminiWs: geminiWs as any,
+      dispatcher,
       supabaseClient: null,
     });
     geminiWs.simulateIncoming({ setupComplete: {} });
@@ -671,7 +675,43 @@ export async function runBridgeTests() {
   t22.bridge.destroy();
   console.log('✅ Test 22 Passed: goAway rotation and VOICE_RECONNECTING work cleanly.');
 
-  console.log('\n🎉 ALL 22 GEMINI LIVE BRIDGE TESTS PASSED SUCCESSFULLY!');
+  // Test 23 (R1.2): per_quantity_text is passed through and displayed with computed rate
+  console.log('Testing Test 23: pack-price per_quantity_text passed through and formatted...');
+  let capturedRegisterArgs: any = null;
+  const t23 = createTestBridge('session-t23', async (toolName, args) => {
+    if (toolName === 'register_catalog_item') {
+      capturedRegisterArgs = args;
+      return {
+        status: 'ok',
+        earcon: 'chime',
+        message: 'Registered "Gota Sarso" at Rs 100/kg (₹25 per 250g)',
+        data: { canonical_name: 'Gota Sarso', current_price: 100, unit_type: 'kg', pack_label: '₹25 per 250g' },
+      };
+    }
+    return { status: 'ok', earcon: 'chime' };
+  });
+  t23.geminiWs.simulateIncoming({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'call_pack_23',
+          name: 'register_catalog_item',
+          args: { item_name: 'gota sarso', price_text: '25', per_quantity_text: '250g', unit_type: 'g' },
+        },
+      ],
+    },
+  });
+  await (t23.bridge as any).toolExecutionQueue;
+  assert(capturedRegisterArgs?.per_quantity_text === '250g', 'Bridge must pass per_quantity_text through to dispatcher');
+  const t23Detected = t23.clientWs.sentMessages.map((m) => JSON.parse(m)).find((m) => m.type === 'voice_detected');
+  assert(
+    t23Detected?.detectedSpeech?.includes('₹100/kg'),
+    `Expected computed rate ₹100/kg in detectedSpeech, got: ${t23Detected?.detectedSpeech}`
+  );
+  t23.bridge.destroy();
+  console.log('✅ Test 23 Passed: per_quantity_text passed through and formatted with computed rate.');
+
+  console.log('\n🎉 ALL 23 GEMINI LIVE BRIDGE TESTS PASSED SUCCESSFULLY!');
 }
 
 // Direct execution support
