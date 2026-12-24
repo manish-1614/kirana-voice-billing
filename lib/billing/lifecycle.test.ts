@@ -70,7 +70,7 @@ export async function runLifecycleTests() {
     quantity_text: '1 kilo',
   }, finalizedContext, null);
   assert(rejectedAdd.status === 'error', 'Adding to finalized bill must fail');
-  assert(rejectedAdd.message.toLowerCase().includes('finalized'), 'Error message must mention finalized bill');
+  assert(!!rejectedAdd.message?.toLowerCase().includes('finalized'), 'Error message must mention finalized bill');
   console.log('✅ Passed: add_line_item rejected on finalized bill');
 
   // 4. Attempt to edit item in finalized bill -> must be rejected

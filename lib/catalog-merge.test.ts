@@ -141,7 +141,7 @@ export async function runCatalogMergeTests() {
     activeSessionId: openSessionId,
   });
   assert(validMerge.status === 'ok', 'Valid merge must succeed');
-  assert(validMerge.data.updated_session_rows_count === 1, 'Should update 1 row in open bill');
+  assert(validMerge.data?.updated_session_rows_count === 1, 'Should update 1 row in open bill');
 
   const openItems = IN_MEMORY_SESSION_ITEMS.get(openSessionId)!;
   assert(openItems[0].item_id === survivorId, 'Open bill row must be updated to survivor SKU');

@@ -78,7 +78,7 @@ export async function runResolverTests() {
   console.log('✅ Passed: Specific variant "baskathi" resolved to Baskathi SKU with alternatives.');
 
   // 10. Dependency injection seam test with mock Supabase client
-  let mockRpcCalled = false;
+  let mockRpcCalled = false as boolean;
   const mockSupabase = {
     from: () => ({
       select: () => ({

@@ -15,7 +15,7 @@ async function runTests() {
   process.env.SHOP_PIN = '4821';
   resetInMemoryStore();
 
-  const makeReq = (method: string, body: any, pin = '4821') =>
+  const makeReq = (method: string, body?: any, pin = '4821') =>
     new NextRequest('http://127.0.0.1:3000/api/catalog/items', {
       method,
       headers: { 'content-type': 'application/json', 'x-shop-pin': pin },

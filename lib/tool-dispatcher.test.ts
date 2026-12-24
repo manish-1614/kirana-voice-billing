@@ -168,7 +168,7 @@ async function runTests() {
   console.log(`✅ Test 12 Passed: Subsequent item correctly used default catalog rate without leaking previous override.`);
 
   // Test 13: Injected mock Supabase client seam verification
-  let mockSupabaseInsertCalled = false;
+  let mockSupabaseInsertCalled = false as boolean;
   const mockDbClient = {
     from: (table: string) => ({
       insert: (record: any) => ({
@@ -255,11 +255,11 @@ async function runTests() {
   const res17 = await dispatchToolCall('start_new_bill', {}, context, failingRpcClient);
   assert(res17.status === 'error', `Expected status 'error' when token RPC fails, got ${res17.status}`);
   assert(res17.earcon === 'warning', 'Expected warning earcon on token allocation failure');
-  assert(res17.message?.includes('Database connection timeout'), 'Error message must reflect token allocation failure');
+  assert(!!res17.message?.includes('Database connection timeout'), 'Error message must reflect token allocation failure');
   console.log('✅ Test 17 Passed: start_new_bill fails closed on token RPC error without defaulting to token 1.');
 
   // Test 18: update_catalog_price uses atomic RPC and surfaces failure if RPC fails
-  let atomicRpcCalled = false;
+  let atomicRpcCalled = false as boolean;
   const atomicRpcClient: any = {
     rpc: async (fnName: string, params: any) => {
       if (fnName === 'resolve_item_by_alias') {
@@ -339,7 +339,7 @@ async function runTests() {
   const res20 = await dispatchToolCall('start_new_bill', {}, context, duplicateCollisionClient);
   assert(res20.status === 'error', `Expected status 'error' when session insert collides, got ${res20.status}`);
   assert(res20.earcon === 'warning', 'Expected warning earcon on session insert collision');
-  assert(res20.message?.includes('duplicate key value'), 'Error message must reflect unique constraint violation');
+  assert(!!res20.message?.includes('duplicate key value'), 'Error message must reflect unique constraint violation');
   console.log('✅ Test 20 Passed: start_new_bill fails closed on token collision without reporting fake success.');
 
   // Test 21: update_catalog_price reprices earlier non-override lines in active session
@@ -423,7 +423,7 @@ async function runTests() {
 
   assert(res23.status === 'error', 'Failing atomic RPC must fail closed with status error');
   assert(res23.earcon === 'warning', 'Expected warning earcon on RPC failure');
-  assert(res23.message?.includes('Database locked'), 'Error message must reflect atomic RPC failure');
+  assert(!!res23.message?.includes('Database locked'), 'Error message must reflect atomic RPC failure');
   console.log('✅ Test 23 Passed: Failing atomic RPC fails closed immediately without non-atomic fallback.');
 
   // Test 24: register_catalog_item registers new item without adding bill row
@@ -668,7 +668,7 @@ async function runTests() {
   }, regSession, duplicateClient);
 
   assert(res31.status === 'error', 'Must reject duplicate canonical name in fallback');
-  assert(res31.message?.includes('already exists in catalog'), 'Duplicate message expected');
+  assert(!!res31.message?.includes('already exists in catalog'), 'Duplicate message expected');
   console.log('✅ Test 31 Passed: Direct table fallback enforces duplicate canonical name rejection.');
 
   // Test 32: update_catalog_price falls back to direct table update on PGRST202 schema cache error
@@ -760,7 +760,7 @@ async function runTests() {
 
   assert(res33.status === 'error', 'Must fail closed on concurrency serialization error');
   assert(res33.earcon === 'warning', 'Warning earcon expected');
-  assert(res33.message?.includes('concurrent update'), 'Error message must reflect DB serialization error');
+  assert(!!res33.message?.includes('concurrent update'), 'Error message must reflect DB serialization error');
   console.log('✅ Test 33 Passed: Non-schema-cache DB errors fail closed immediately without invoking fallback.');
 
   // Test 34: Loose-weight ceiling rule via add_line_item (250g @ Rs 115/kg -> Rs 29)

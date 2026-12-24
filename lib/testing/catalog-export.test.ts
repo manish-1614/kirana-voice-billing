@@ -52,6 +52,8 @@ async function run() {
     sessionDate: '2026-12-21',
     status: 'open',
     customerName: 'Ramesh',
+    subtotal: 0,
+    createdAt: '2026-12-21T00:00:00Z',
   });
   IN_MEMORY_SESSION_ITEMS.set('sess-sync-1', [{
     id: 'line-sync-1',

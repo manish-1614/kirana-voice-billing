@@ -61,11 +61,11 @@ export async function runCounterErgonomicsTests() {
   console.log('✅ Test 2 Passed: Latency budget (>2000ms) flags slow networks non-blockingly.');
 
   // 3. Finalized bill immutability check
-  const mockBillState = { status: 'finalized' as const, itemsCount: 3, subtotal: 150 };
+  const mockBillState = { status: 'finalized' as string, itemsCount: 3, subtotal: 150 };
   const canMutateRows = mockBillState.status === 'open' || mockBillState.status === 'resumed';
   assert(canMutateRows === false, 'Finalized bill status disallows row mutation');
 
-  const resumedBillState = { status: 'resumed' as const, itemsCount: 3, subtotal: 150 };
+  const resumedBillState = { status: 'resumed' as string, itemsCount: 3, subtotal: 150 };
   const canMutateResumed = resumedBillState.status === 'open' || resumedBillState.status === 'resumed';
   assert(canMutateResumed === true, 'Resumed bill permits additions');
   console.log('✅ Test 3 Passed: Finalized bill locks mutations; resumed bill permits additions.');
