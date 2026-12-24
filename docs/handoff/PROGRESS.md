@@ -68,7 +68,7 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | Q0.1 | Bring PROGRESS.md in line with the code | — | done | `460a36b` | |
 | Q0.2 | Fresh baseline: all gates, and run the existing UI tests | Q0.1 | done | `3efa454` | 227 unit, 6 androidTest, 24+1 WEB passed |
 | Q1.1 | `scripts/android-dev.ps1` helper for local bring-up | Q0.2 | done | `574ac38` | verified Offline mode on Virtual-Phone (`Bill #1`, `No voice`) |
-| Q1.2 | [H] Voice tracer on emulator (old P1.6) | Q1.1 | todo | | |
+| Q1.2 | [H] Voice tracer on emulator (old P1.6) | Q1.1 | waiting-human | | awaiting owner Gemini/Supabase approval & 4 spoken phrases |
 | Q2.1 | B1: keyboard covers the bottom fields | Q0.2 | done | `53c7297` | `imePadding`, hide HOLD when IME open, verticalScroll; 8 screenshots |
 | Q2.2 | B2 + B8: safe error handling in the ViewModel, cancel stale suggestions | Q0.2 | done | `a16aa99` | + B10 `RestApi.execute` body `IOException` catch; 233 unit tests |
 | Q2.3 | B3: Sign out / change server, and validate the server address | Q0.2 | done | `5b028a0` | + B11 custom server preservation; 237 unit, 9 androidTest, 3 screenshots |
@@ -82,7 +82,7 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | Q4.1 | `staging` build type: optimized like release, debug-signed | Q3.1 | todo | | |
 | Q4.2 | Smoothness audit: recompositions, frame timing, list performance | Q4.1 | todo | | |
 | Q4.3 | Baseline Profile (optional; only if Q4.2 shows slow start or jank) | Q4.2 | todo | | |
-| Q5.1 | Docker image fixes (D1–D3) and a local image build | Q0.2 | todo | | |
+| Q5.1 | Docker image fixes (D1–D3) and a local image build | Q0.2 | done | | `node:22-alpine`, `pnpm@11.8.0`, `next.config.mjs`+`tsconfig.json`+`pnpm-workspace.yaml` in runner, `kirana-server:local` `807MB` |
 | Q5.2 | [H] Owner decisions: min-instances, region, Supabase plan | Q5.1 | todo | | |
 | Q5.3 | [H] Apply migration 10 to live Supabase | Q5.2 | todo | | |
 | Q5.4 | [H] Deploy to Cloud Run | Q5.3 | todo | | |
@@ -152,6 +152,19 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-24 — Q5.1
+- Changed:
+  - `package.json`: pinned `"packageManager": "pnpm@11.8.0"` (verified `pnpm --version` → `11.8.0`).
+  - `Dockerfile`: pinned `corepack prepare pnpm@11.8.0 --activate`; upgraded `base` from `node:20-alpine` to `node:22-alpine` (`pnpm@11.8.0` requires Node.js `>=22.13` for `node:sqlite`); copied `pnpm-workspace.yaml` into both `deps` and `runner` (`esbuild` build allowlist so `pnpm install` and `pnpm start` dependency check succeed); copied `next.config.mjs` and `tsconfig.json` into `runner`.
+  - `.dockerignore`: added `contracts/` after confirming `contracts/` is only referenced in JSDoc comments in `lib/protocol.ts`.
+  - Extracted `CatalogExport*` interfaces, `computeCatalogEtag`, and `buildCatalogExportPayload` from `app/api/catalog/export/route.ts` into `lib/catalog-export.ts` (and updated `lib/testing/catalog-export.test.ts` import) to fix `next build` route export validation error (`"computeCatalogEtag" is not a valid Route export field`).
+- Ran:
+  - `docker build -t kirana-server:local .` → succeeded (`IMAGE: kirana-server:local SIZE: 807MB`, Next.js 14.2.35 production build compiled & typechecked cleanly).
+  - `docker run` with fake values only (`SHOP_PIN=9137`, `GEMINI_API_KEY=fake-not-real`, `SUPABASE_URL=https://example.invalid`, `NEXT_PUBLIC_SUPABASE_URL=https://example.invalid`, `SUPABASE_SERVICE_ROLE_KEY=fake-not-real`, `NEXT_PUBLIC_SUPABASE_ANON_KEY=fake`) → `tsx server.ts --production` started cleanly and `curl.exe -s http://127.0.0.1:8080/api/health` returned `{"status":"healthy","uptime":2,"timestamp":"2026-12-24T04:23:55.900Z"}` (`[API] GET /api/health -> 200 (193ms)`). Stopped container cleanly afterward.
+  - **WEB** (`pnpm test:all` with placeholder external keys): exited 0 in `1m 23s`.
+- Open checkpoints: Q1.2 [H] (Wave 2: approve real Gemini key + live Supabase for local testing & speak 4 phrases on emulator), P1.7/Q6.2.
+- Next: Owner [H] action on **Q1.2** before proceeding to Wave 3 (`Q2.6`, `Q2.7`, `Q3.1`).
 
 ### 2026-12-24 — Wave 1 Gate
 - Changed:

@@ -1,6 +1,7 @@
 import assert from 'assert';
 import { NextRequest } from 'next/server';
-import { GET as exportCatalog, computeCatalogEtag, buildCatalogExportPayload } from '../../app/api/catalog/export/route';
+import { GET as exportCatalog } from '../../app/api/catalog/export/route';
+import { computeCatalogEtag, buildCatalogExportPayload } from '../catalog-export';
 import { GET as syncBills } from '../../app/api/sync/bills/route';
 import { resetInMemoryStore, IN_MEMORY_SESSIONS, IN_MEMORY_SESSION_ITEMS } from '../tool-dispatcher';
 
