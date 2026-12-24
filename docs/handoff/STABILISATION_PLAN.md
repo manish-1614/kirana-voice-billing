@@ -27,6 +27,43 @@ Not verified by anyone: real Gemini voice, live Supabase, Docker image, Cloud Ru
 - One commit per task. Write the failing test first. Record gate output in `PROGRESS.md`.
 - Never print or commit secrets. Migrations are additive; only the owner applies them.
 
+## C1. Connection screen (owner request, do first)
+
+**Problem.** While the server is unreachable the billing screen is shown with most controls
+disabled. The app retries forever (up to every 15 s) but the screen only says "Reconnecting".
+
+**Behaviour.** The billing screen appears only after the server has answered the connection.
+Until then a full-screen connection page is shown, never a blank one.
+
+| Situation | Connection page shows |
+|---|---|
+| First attempt | "Connecting to the server…" with a progress indicator |
+| Still waiting after 10 s | Also says the server is taking longer than usual |
+| Server unreachable | "Cannot reach the server" and what to check |
+| Phone has no network | "No internet connection" |
+| Too many wrong PIN attempts (429/403) | Wait and try again |
+| Invalid server address | Says so |
+
+Every state has **Retry**, the server address in use, **Change server or PIN**, and **Diag**.
+Automatic retry continues in the background. Messages are in English and Hindi. A wrong PIN
+already returns to the PIN screen and stays that way.
+
+**Drop during use.** A short drop (under 5 s, including Cloud Run's routine 60-minute reconnect)
+keeps the billing screen so the total does not vanish in front of a customer. After 5 s the
+connection page takes over and returns to the same bill once reconnected.
+
+**Connected but voice not configured** opens the billing screen marked "No voice", so manual
+billing still works.
+
+| ID | Task | Done when |
+|---|---|---|
+| C1.1 | One rule deciding billing screen or connection page, including the 5 s grace | unit tests with controlled time |
+| C1.2 | Connection page and its messages; Retry and Change server or PIN | screen tests for each row above |
+| C1.3 | Open sheets and dialogs do not stay on top of the connection page | screen test |
+| C1.4 | Replace `ConnectionStatusUiTest`, which expects the old disabled screen; emulator check with the server off, then on | on-screen tests pass |
+
+Android app only; the web page is unchanged.
+
 ## S1. Wrong prices and data safety (before any real use)
 
 **Status 2026-12-24: S1.1–S1.5 implemented (see `PROGRESS.md`). Migration 13 still needs applying.**
@@ -47,6 +84,7 @@ Not verified by anyone: real Gemini voice, live Supabase, Docker image, Cloud Ru
 | S2.2 | Detailed health returns 503 when degraded, including "database unconfigured" | test |
 | S2.3 | Fix the Cloud Run checklist: real migration filenames, one service name, and first-time setup (enable APIs, image repository, secrets, secret access for the service account) | reviewed against `scripts/deploy.ps1` |
 | S2.4 | Build the Docker image locally and shrink it from 807 MB (production dependencies only; keep `tsx`, which `start` needs). **[H]** start Docker Desktop first | image runs, health check passes |
+| S2.5 | `pnpm build` while the dev server runs overwrites `.next` and the running server then returns errors. Give the two separate output folders | build while running, server still answers |
 
 ## S3. Left over from R1–R6
 
