@@ -26,8 +26,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -50,7 +52,7 @@ import com.example.kiranavoicebilling.voice.TurnDiagnostics
 fun DebugSheet(
     diagnostics: TurnDiagnostics,
     events: List<String>,
-    micLevel: Float,
+    micLevel: () -> Float,
     settings: Settings,
     serverUrl: String = "",
     onSignOut: () -> Unit = {},
@@ -62,6 +64,12 @@ fun DebugSheet(
     onDismiss: () -> Unit,
 ) {
     var showSignOutConfirm by remember { mutableStateOf(false) }
+    val liveMicLevel by produceState(initialValue = micLevel()) {
+        while (true) {
+            value = micLevel()
+            delay(66L)
+        }
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -82,9 +90,9 @@ fun DebugSheet(
             }
 
             // Mic RMS meter
-            Text("Mic RMS level: ${(micLevel * 100).toInt()}%", fontSize = 13.sp)
+            Text("Mic RMS level: ${(liveMicLevel * 100).toInt()}%", fontSize = 13.sp)
             LinearProgressIndicator(
-                progress = { micLevel.coerceIn(0f, 1f) },
+                progress = { liveMicLevel.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth().height(8.dp),
             )
 

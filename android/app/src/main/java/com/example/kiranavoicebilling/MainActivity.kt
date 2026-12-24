@@ -177,7 +177,7 @@ class MainActivity : ComponentActivity() {
                                 DebugSheet(
                                     diagnostics = voiceState.diagnostics,
                                     events = events,
-                                    micLevel = viewModel.voice.micLevel,
+                                    micLevel = { viewModel.voice.micLevel },
                                     settings = current,
                                     serverUrl = current.serverUrl ?: BuildConfig.BASE_URL,
                                     onSignOut = viewModel::signOut,
@@ -226,6 +226,7 @@ class MainActivity : ComponentActivity() {
                                     sessions = recentBills.sessions,
                                     hasMore = recentBills.hasMore,
                                     loading = recentBills.loading,
+                                    error = recentBills.error,
                                     onSearch = { q -> viewModel.loadRecentBills(q, append = false) },
                                     onLoadMore = { viewModel.loadRecentBills(recentBills.lastQuery, append = true) },
                                     onSwitch = { s ->

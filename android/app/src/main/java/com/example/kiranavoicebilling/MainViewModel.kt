@@ -40,6 +40,7 @@ data class RecentBillsState(
     val hasMore: Boolean = false,
     val loading: Boolean = false,
     val lastQuery: String = "",
+    val error: String? = null,
 )
 
 class MainViewModel(private val container: AppContainer) : ViewModel() {
@@ -473,9 +474,12 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun loadRecentBills(query: String = "", append: Boolean = false) {
         val cursor = if (append) _recentBills.value.nextCursor else null
         viewModelScope.launch {
-            _recentBills.value = _recentBills.value.copy(loading = true, lastQuery = query)
+            _recentBills.value = _recentBills.value.copy(loading = true, lastQuery = query, error = null)
             var succeeded = false
-            runApi { api ->
+            runApi(onError = { msg ->
+                _loadError.value = msg
+                _recentBills.value = _recentBills.value.copy(error = msg)
+            }) { api ->
                 val tokenNum = query.toIntOrNull()
                 val page = container.billRepo.listSessions(
                     api = api,

@@ -15,8 +15,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +38,7 @@ fun RecentBillsSheet(
     sessions: List<SessionSummaryDto>,
     hasMore: Boolean,
     loading: Boolean,
+    error: String? = null,
     onSearch: (String) -> Unit,
     onLoadMore: () -> Unit,
     onSwitch: (SessionSummaryDto) -> Unit,
@@ -72,7 +75,22 @@ fun RecentBillsSheet(
                 Button(onClick = { onSearch(query.trim()) }) { Text("Find") }
             }
 
-            if (sessions.isEmpty() && !loading) {
+            if (!error.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        error,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            if (sessions.isEmpty() && !loading && error.isNullOrBlank()) {
                 Text("No matching bills found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 

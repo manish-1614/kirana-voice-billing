@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.kiranavoicebilling.core.audio.MicInputDevice
@@ -269,6 +270,7 @@ fun BillingScreen(
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).imePadding()) {
             Header(
                 state = state,
+                compact = !twoPane,
                 micDevices = micDevices,
                 selectedMicKey = selectedMicKey,
                 onSelectMic = onSelectMic,
@@ -396,7 +398,7 @@ fun BillingScreen(
                         state.connection == Connection.Failed ||
                         state.connection == Connection.Disconnected
                     ) {
-                        TextButton(onClick = onRetry) { Text("Reconnect") }
+                        TextButton(onClick = onRetry, modifier = Modifier.testTag("reconnect_button")) { Text("Reconnect") }
                     }
                     TalkButton(
                         holding = state.holding,
@@ -585,6 +587,7 @@ private fun NoticeStrip(
 @Composable
 private fun Header(
     state: VoiceUiState,
+    compact: Boolean = true,
     micDevices: List<MicInputDevice>,
     selectedMicKey: String?,
     onSelectMic: (MicInputDevice) -> Unit,
@@ -601,6 +604,7 @@ private fun Header(
     ) {
         // Left: Wheat emblem + Serif bill heading
         Row(
+            modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -617,25 +621,29 @@ private fun Header(
                     )
                 }
             }
-            Column {
+            Column(Modifier.weight(1f, fill = false)) {
                 Text(
                     state.session?.let { "Bill #${it.customerNumber}" } ?: "No bill",
                     style = MaterialTheme.typography.headlineSmall.copy(
                         fontFeatureSettings = "tnum",
                     ),
                     color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     state.session?.sessionDate ?: "Kirana Counter",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
 
         // Right: status pill + Diag + top-right Mic dropdown (kept in original position)
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StatusPill(
@@ -649,24 +657,37 @@ private fun Header(
                 active = isHealthy,
             )
             if (state.voiceStatus != "idle" && state.voiceStatus != "ready") {
-                Text(
-                    state.voiceStatus,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(HoldWaitingBlue)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
+                if (compact) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(HoldWaitingBlue)
+                            .testTag("voice_status_dot"),
+                    )
+                } else {
+                    Text(
+                        state.voiceStatus,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(HoldWaitingBlue)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
             }
             TextButton(
                 onClick = onOpenDebug,
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                modifier = Modifier.testTag("diag_button"),
             ) {
                 Text(
                     "Diag",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                 )
             }
 

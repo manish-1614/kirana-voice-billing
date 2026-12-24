@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.kiranavoicebilling.core.data.db.CatalogItemEntity
 import com.example.kiranavoicebilling.core.domain.format.MoneyFormat
@@ -70,7 +71,7 @@ fun ManualItemAdd(
                 enabled = enabled,
                 shape = RoundedCornerShape(12.dp),
                 colors = fieldColors,
-                modifier = Modifier.weight(1.45f),
+                modifier = Modifier.weight(1.45f).testTag("add_item_field"),
             )
             OutlinedTextField(
                 value = quantityText,
@@ -80,13 +81,13 @@ fun ManualItemAdd(
                 enabled = enabled,
                 shape = RoundedCornerShape(12.dp),
                 colors = fieldColors,
-                modifier = Modifier.weight(0.85f),
+                modifier = Modifier.weight(0.85f).testTag("qty_field"),
             )
             Button(
                 enabled = enabled && itemQuery.isNotBlank() && quantityText.isNotBlank(),
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp),
-                modifier = Modifier.height(52.dp).padding(top = 4.dp),
+                modifier = Modifier.height(52.dp).padding(top = 4.dp).testTag("add_button"),
                 onClick = {
                     onAdd(itemQuery.trim(), quantityText.trim())
                     itemQuery = ""
