@@ -89,9 +89,10 @@ Before promoting traffic to the new revision, verify that all ordered SQL migrat
 10. `10_security_fixes.sql` — Revoke public/anon execute on `register_catalog_item_and_add_line`; filter `is_active` in `resolve_item_by_alias`
 11. `11_catalog_selling_mode.sql` — Default `kg` items (non-Oils) to `loose_weight` in `register_catalog_item` + read-only suspect audit query
 12. `12_drop_anon_read.sql` — Drop unused anon SELECT policies (after verifying no client uses anon key)
+13. `13_revoke_merge.sql` — Revoke public/anon execute on `merge_catalog_items`
 
 > [!IMPORTANT]
-> Take a backup first (`scripts/backup.ps1` → external folder). Never re-apply or modify migrations `01` through `09`. Only apply new additive migrations `10`, `11`, and `12`.
+> Take a backup first (`scripts/backup.ps1` → external folder). Never re-apply or modify migrations `01` through `09`. Only apply new additive migrations `10` to `13`.
 
 ---
 
