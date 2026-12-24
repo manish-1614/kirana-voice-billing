@@ -189,6 +189,18 @@ export function parsePricePhrase(raw: string | number | undefined | null): Price
   };
 }
 
+/** True when every word of `text` is a number word ("nabbe", "ek sau pachas", "fifty five"). */
+export function isNumberWordPhrase(text: string): boolean {
+  const words = text.split(' ').filter(Boolean);
+  return (
+    words.length > 0 &&
+    words.every(
+      (w) => HINDI_PRICE_WORDS[w] !== undefined || ENGLISH_ONES[w] !== undefined ||
+        ENGLISH_TENS[w] !== undefined || w === 'hundred' || w === 'and'
+    )
+  );
+}
+
 /**
  * Helper to parse English number words like "ten", "fourteen", "fifty five"
  */

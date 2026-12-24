@@ -15,6 +15,7 @@
  * - open_session (resuming existing daily tokens)
  */
 
+import { getAllCatalogItems } from './catalog-data';
 import {
   dispatchToolCall,
   createNewSession,
@@ -928,6 +929,16 @@ async function runTests() {
   }, addAndBillSession, null);
   assert(res40b.status === 'error', 'registerCatalogItemAndAddLine must reject unit g without perQuantityText');
   console.log('✅ Test 40b Passed: registerCatalogItemAndAddLine rejects unit g without perQuantityText.');
+
+  // Test 40c: a pack size inside price_text is refused, never stored as the unit rate
+  const res40c = await dispatchToolCall('register_catalog_item', {
+    item_name: 'Hidden Pack Item',
+    price_text: '25 ka 250g',
+    unit_type: 'kg',
+  }, addAndBillSession, null);
+  assert(res40c.status === 'error', 'price_text containing a pack size must be rejected');
+  assert(!getAllCatalogItems().some((i) => i.canonical_name === 'Hidden Pack Item'), 'nothing may be saved');
+  console.log('✅ Test 40c Passed: pack size inside price_text saves nothing.');
 
   // Test 41 (R1.2): Owner phrase pack-price register_catalog_item ("gota sarso ko database me add karo, Rs. 25 ka 250g")
   const res41 = await dispatchToolCall('register_catalog_item', {

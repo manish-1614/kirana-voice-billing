@@ -26,6 +26,37 @@ function runTests() {
     passed++;
   }
 
+  // Price text must be only an amount: a pack size hidden in it must never become the unit rate
+  {
+    for (const priceText of ['25 ka 250g', 'Rs. 25 ka 250g', '30 rupaye paav', '25/250g', '50 100 gram', '120 rupaye 2 kilo']) {
+      const res = resolveCatalogRate({ priceText, unitType: 'kg' });
+      assert.equal(res.ok, false, `"${priceText}" must be rejected`);
+    }
+    passed++;
+  }
+
+  // Plain amounts, currency words and "per one unit" stay accepted
+  {
+    const cases: [string, string, number][] = [
+      ['120', 'kg', 120], ['₹120', 'kg', 120], ['Rs. 120', 'kg', 120], ['120 rupya kilo', 'kg', 120],
+      ['120 per kg', 'kg', 120], ['120/kg', 'kg', 120], ['120 ka 1 kg', 'kg', 120], ['nabbe rupaye', 'kg', 90],
+      ['rate 75 karo', 'kg', 75], ['ek sau pachas', 'kg', 150], ['170 litre', 'litre', 170], ['20 rupaye packet', 'packet', 20],
+    ];
+    for (const [priceText, unitType, rate] of cases) {
+      const res = resolveCatalogRate({ priceText, unitType });
+      assert.equal(res.ok, true, `"${priceText}" should be accepted`);
+      if (res.ok) assert.equal(res.rate, rate, priceText);
+    }
+    passed++;
+  }
+
+  // A unit in the price together with a pack size is contradictory; money in the pack size is too
+  {
+    assert.equal(resolveCatalogRate({ priceText: '120 kilo', perQuantityText: '250g', unitType: 'kg' }).ok, false);
+    assert.equal(resolveCatalogRate({ priceText: '10', perQuantityText: '5 rupaye wala packet', unitType: 'packet' }).ok, false);
+    passed++;
+  }
+
   // 2. Unit 'g' with perQuantityText converts to 'kg'
   {
     const res = resolveCatalogRate({

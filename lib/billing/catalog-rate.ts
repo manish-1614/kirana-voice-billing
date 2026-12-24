@@ -17,7 +17,7 @@
  *   outside [1, 100000].
  */
 
-import { parsePricePhrase } from '../price-parser';
+import { parsePricePhrase, isNumberWordPhrase } from '../price-parser';
 import { parseSpokenQuantity, CatalogUnitType } from '../quantity-parser';
 import { inferSellingMode, SellingMode } from './pricing';
 
@@ -68,6 +68,38 @@ function formatPriceForLabel(price: number): string {
   return Number.isInteger(price) ? String(price) : price.toFixed(2).replace(/\.?0+$/, '');
 }
 
+const CURRENCY_WORDS = /₹|\b(?:rupaye|rupaya|rupay|rupya|rupiya|rupees|rupee|rs|inr)\b/g;
+const FILLER_WORDS = /\b(?:ke hisab se|ke bhav se|me lagao|me laga do|me lagana|kar do|karo|dijiye|me|rate|bhav|daam|kimat|price|new|naya)\b/g;
+
+/** "per one unit" wording that may follow a price without changing it ("120 kilo", "120/kg"). */
+const PER_ONE_UNIT: Record<CanonicalCatalogUnit, string> = {
+  kg: 'kg|kilo|kilogram',
+  litre: 'litre|liter|ltr|l',
+  piece: 'piece|pc|pcs',
+  packet: 'packet|pkt|pack',
+};
+
+/**
+ * A catalogue price must be an amount and nothing else. Without this check the number
+ * extractor reads "25 ka 250g" as 25 and would store ₹25/kg instead of ₹100/kg.
+ */
+function readPriceText(text: string, unit: CanonicalCatalogUnit): { amountOnly: boolean; namedUnit: boolean } {
+  const cleaned = text
+    .toLowerCase()
+    .replace(/[$,]|\/-/g, ' ')
+    .replace(/\brs\./g, 'rs ')
+    .replace(CURRENCY_WORDS, ' ')
+    .replace(FILLER_WORDS, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const perOne = new RegExp(`(?:\\s|\\/)(?:(?:per|ek|a|ka|ke)\\s+)*(?:1\\s*)?(?:${PER_ONE_UNIT[unit]})$`);
+  const amount = cleaned.replace(perOne, '').trim();
+  return {
+    amountOnly: /^\d+(?:\.\d+)?$/.test(amount) || isNumberWordPhrase(amount.replace(/-/g, ' ')),
+    namedUnit: amount !== cleaned,
+  };
+}
+
 /**
  * Pure deterministic converter from spoken price + optional pack quantity to a canonical catalog rate.
  */
@@ -113,6 +145,24 @@ export function resolveCatalogRate(input: CatalogRateInput): CatalogRateResult {
   const canonicalUnit: CanonicalCatalogUnit =
     rawUnit === 'g' ? 'kg' : (rawUnit as CanonicalCatalogUnit);
   const sellingMode = inferSellingMode(canonicalUnit, input.category || undefined);
+
+  if (typeof input.priceText === 'string') {
+    const read = readPriceText(input.priceText, canonicalUnit);
+    if (!read.amountOnly || (read.namedUnit && trimmedPerQty)) {
+      return {
+        ok: false,
+        code: 'INVALID_PRICE',
+        error: `Price "${input.priceText}" should be only the amount. Put a pack size such as "250g" in "Per quantity".`,
+      };
+    }
+  }
+  if (new RegExp(CURRENCY_WORDS.source).test(trimmedPerQty.toLowerCase())) {
+    return {
+      ok: false,
+      code: 'INVALID_PER_QUANTITY',
+      error: `Per quantity "${trimmedPerQty}" should be a size such as "250g", not an amount of money.`,
+    };
+  }
 
   // 4. Compute per-unit rate
   let rate: number;
