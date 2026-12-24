@@ -69,7 +69,7 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | Q0.2 | Fresh baseline: all gates, and run the existing UI tests | Q0.1 | done | `3efa454` | 227 unit, 6 androidTest, 24+1 WEB passed |
 | Q1.1 | `scripts/android-dev.ps1` helper for local bring-up | Q0.2 | done | `574ac38` | verified Offline mode on Virtual-Phone (`Bill #1`, `No voice`) |
 | Q1.2 | [H] Voice tracer on emulator (old P1.6) | Q1.1 | todo | | |
-| Q2.1 | B1: keyboard covers the bottom fields | Q0.2 | done | pending | `imePadding`, hide HOLD when IME open, verticalScroll; 8 screenshots |
+| Q2.1 | B1: keyboard covers the bottom fields | Q0.2 | done | `53c7297` | `imePadding`, hide HOLD when IME open, verticalScroll; 8 screenshots |
 | Q2.2 | B2 + B8: safe error handling in the ViewModel, cancel stale suggestions | Q0.2 | done | `a16aa99` | + B10 `RestApi.execute` body `IOException` catch; 233 unit tests |
 | Q2.3 | B3: Sign out / change server, and validate the server address | Q0.2 | done | `5b028a0` | + B11 custom server preservation; 237 unit, 9 androidTest, 3 screenshots |
 | Q2.4 | B4: denied mic permission UX | Q0.2 | done | `58afb03` | unit + UI tests + 4 emulator screenshots |
@@ -152,6 +152,20 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-24 — Wave 1 Gate
+- Changed:
+  - Fixed Mode A in-memory store split between `tsx` (`server.ts`) and Next.js App Router (`app/api/sessions`, `app/api/catalog`, `app/api/session-items`): anchored `IN_MEMORY_*`, `DYNAMIC_CATALOG_ITEMS`, and `PENDING_STORE` on `globalThis` (`bb4d0dd`), and added Mode A fallback for `PATCH`/`DELETE` `/api/session-items` (`cb398a7`).
+  - Verified Wave 1 Appendix A rows on `Virtual-Phone` (`emulator-5554`) in Mode A (`docs/evidences/android/wave1-gate/`):
+    - `A1–A3` (`first-run`, wrong PIN `0000` → `"Wrong PIN"`, right PIN `4821` → `Bill #1`, `No voice`).
+    - `A4` (keyboard overlaps fixed, verified in Q2.1).
+    - `A5` (`chini` `500 g` → `₹22`), `A6` (register `"papad"` at `₹50/kg` → row added & appears in `"papa"` suggestions), `A7` (`1 kilo` edit → `₹44`), `A8` (price override `40` vs catalog `44` → `₹84`), `A9` (delete + Undo), `A12` (`"Ramesh"` persisted across force-stop), `A10` (`Finalize` locks rows → `Reopen Bill` restores edits), `A11` (`New Bill` → `Bill #2`, `History` lists `#2` & `#1 - Ramesh`, switch back to `#1`), `A22` (server down → `Reconnecting` + `Reconnect` + `New Bill` disabled + `History` error without crash → server restart recovers `"No voice"`), `A23` (verified in Q2.4/Q2.4b), `A26` (verified in Q2.3).
+- Ran:
+  - **AND** (`.\gradlew.bat test assembleDebug --rerun-tasks`): `BUILD SUCCESSFUL in 1m 20s` (`22 suites, 241 tests, 0 failures, 0 skipped`).
+  - **UI** (`.\gradlew.bat connectedDebugAndroidTest` on `Virtual-Phone(AVD) - 17`): `BUILD SUCCESSFUL in 56s` (`9/9 tests, 0 failures, 0 skipped`).
+  - **WEB** (`pnpm test:all` with placeholder external keys): exited 0 in `1m 25s`.
+- Open checkpoints: P1.6/Q1.2 (Wave 2: live Gemini + Supabase voice tracer), P1.7/Q6.2.
+- Next: Q5.1 (Docker image fixes & local fake-env build while Wave 2 waits for owner), then Q1.2 [H] checkpoint.
 
 ### 2026-12-23 — Q2.1
 - Changed:
