@@ -6,13 +6,17 @@
     Real: confirms with the operator, then runs with .env.local (real Gemini key + live Supabase).
 .PARAMETER Pin
     Test SHOP_PIN used in Offline mode (default: 4821). Never printed.
+.PARAMETER Device
+    Optional adb device serial (required when more than one device/emulator is connected, or you will be prompted).
 #>
 [CmdletBinding()]
 param(
     [ValidateSet('Offline', 'Real')]
     [string]$Mode = 'Offline',
 
-    [string]$Pin = '4821'
+    [string]$Pin = '4821',
+
+    [string]$Device = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,18 +42,44 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
-$connected = $devicesOutput | Where-Object { $_ -match '^\S+\s+device$' }
-if (-not $connected) {
+$connected = @(
+    $devicesOutput |
+        Where-Object { $_ -match '^(\S+)\s+device$' } |
+        ForEach-Object { ($_ -split '\s+')[0] }
+)
+if ($connected.Count -eq 0) {
     Write-Error 'No Android emulator or device attached (adb devices returned none). Start an emulator or connect a device first.'
     exit 1
 }
 
-& $adb reverse tcp:3000 tcp:3000 | Out-Null
-if ($LASTEXITCODE -ne 0) {
-    Write-Error 'adb reverse tcp:3000 tcp:3000 failed.'
+$targetSerial = $Device
+if (-not $targetSerial) {
+    if ($connected.Count -eq 1) {
+        $targetSerial = $connected[0]
+    } else {
+        Write-Host 'Multiple Android devices detected:' -ForegroundColor Yellow
+        for ($i = 0; $i -lt $connected.Count; $i++) {
+            Write-Host "  [$($i + 1)] $($connected[$i])"
+        }
+        $choice = Read-Host "Choose device number (1-$($connected.Count))"
+        $idx = 0
+        if (-not [int]::TryParse($choice, [ref]$idx) -or $idx -lt 1 -or $idx -gt $connected.Count) {
+            Write-Error 'Invalid device selection.'
+            exit 1
+        }
+        $targetSerial = $connected[$idx - 1]
+    }
+} elseif ($connected -notcontains $targetSerial) {
+    Write-Error "Device '$targetSerial' is not connected. Connected devices: $($connected -join ', ')"
     exit 1
 }
-Write-Host 'adb reverse tcp:3000 tcp:3000 active.'
+
+& $adb -s $targetSerial reverse tcp:3000 tcp:3000 | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "adb -s $targetSerial reverse tcp:3000 tcp:3000 failed."
+    exit 1
+}
+Write-Host "adb reverse tcp:3000 tcp:3000 active on $targetSerial."
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $savedEnv = @{}
