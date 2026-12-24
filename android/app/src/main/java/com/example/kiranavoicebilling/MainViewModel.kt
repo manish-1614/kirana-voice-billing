@@ -396,6 +396,14 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         voice.dismissPendingItem(pendingId)
     }
 
+    fun confirmPendingCatalog(pendingId: String) {
+        voice.confirmPendingCatalog(pendingId)
+    }
+
+    fun dismissPendingCatalog(pendingId: String) {
+        voice.dismissPendingCatalog(pendingId)
+    }
+
     // Recent bills paging (P3.5)
     fun loadRecentBills(query: String = "", append: Boolean = false) {
         val cursor = if (append) _recentBills.value.nextCursor else null

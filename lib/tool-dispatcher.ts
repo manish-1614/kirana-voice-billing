@@ -21,7 +21,8 @@ import { EarconType } from './audio/earcon';
 import { CatalogItem, addDynamicCatalogItem, clearDynamicCatalogItems, getAllCatalogItems } from './catalog-data';
 import { claimPendingConfirmation } from './pending-item-confirmations';
 import { calculateLineTotal, inferSellingMode, SellingMode } from './billing/pricing';
-import { resolveCatalogRate } from './billing/catalog-rate';
+import { resolveCatalogRate, CanonicalCatalogUnit } from './billing/catalog-rate';
+import { claimPendingCatalogConfirmation } from './pending-catalog-confirmations';
 
 // Shared in-memory store for fallback/offline/test mode
 export interface InMemorySessionRecord extends SessionContext {
@@ -2232,6 +2233,276 @@ export async function registerCatalogItemAndAddLine(
       quantity: cleanQuantity,
     },
   };
+}
+
+export interface PreparedCatalogConfirmation {
+  status: 'ok';
+  action: 'register_catalog_item' | 'update_catalog_price';
+  itemName: string;
+  aliasText?: string;
+  unitType: CanonicalCatalogUnit;
+  rate: number;
+  sellingMode: SellingMode;
+  packLabel?: string;
+  category?: string;
+  existingItemId?: string;
+  oldPrice?: number;
+}
+
+/**
+ * Validates a voice catalog mutation WITHOUT writing to the database or in-memory catalog.
+ * Returns prepared confirmation details on success, or an error ToolExecutionResult if invalid/duplicate.
+ */
+export async function prepareCatalogConfirmation(
+  toolName: 'register_catalog_item' | 'update_catalog_price',
+  args: any,
+  _context: SessionContext,
+  supabaseClient?: any
+): Promise<PreparedCatalogConfirmation | ToolExecutionResult> {
+  const supabase = supabaseClient !== undefined ? supabaseClient : getServerSupabase();
+
+  if (toolName === 'register_catalog_item') {
+    const cleanItemName = (args?.item_name || '').trim();
+    if (!cleanItemName) {
+      return {
+        status: 'error',
+        message: 'Item name cannot be empty for catalog registration.',
+        earcon: 'warning',
+      };
+    }
+
+    if (args?.price_text === undefined || args?.price_text === null) {
+      return {
+        status: 'error',
+        message: 'Price is required for catalog registration.',
+        earcon: 'warning',
+      };
+    }
+
+    const rateRes = resolveCatalogRate({
+      priceText: args.price_text,
+      perQuantityText: args.per_quantity_text,
+      unitType: args.unit_type,
+      category: args.category,
+    });
+    if (!rateRes.ok) {
+      const isUnitErr = rateRes.code === 'INVALID_UNIT' || rateRes.code === 'UNIT_MISMATCH' || rateRes.code === 'MISSING_UNIT';
+      return {
+        status: isUnitErr ? 'unit_mismatch' : 'error',
+        message: rateRes.error,
+        earcon: 'warning',
+      };
+    }
+
+    const cleanAlias = (args.alias_text || cleanItemName).trim().toLowerCase();
+
+    if (supabase) {
+      const { data: existingCanonical } = await supabase
+        .from('items')
+        .select('id, canonical_name, unit_type, current_price')
+        .ilike('canonical_name', cleanItemName)
+        .maybeSingle();
+
+      if (existingCanonical) {
+        return {
+          status: 'error',
+          message: `${existingCanonical.canonical_name} already exists at ₹${existingCanonical.current_price}/${existingCanonical.unit_type}. Say 'rate … karo' to change it.`,
+          earcon: 'warning',
+        };
+      }
+
+      const { data: existingAliasRow } = await supabase
+        .from('item_aliases')
+        .select('item_id, alias_text, items(canonical_name)')
+        .ilike('alias_text', cleanAlias)
+        .maybeSingle();
+
+      if (existingAliasRow) {
+        const matchedName = (existingAliasRow as any).items?.canonical_name || 'an existing item';
+        return {
+          status: 'error',
+          message: `Alias "${cleanAlias}" is already mapped to "${matchedName}".`,
+          earcon: 'warning',
+        };
+      }
+    } else {
+      const allItems = getAllCatalogItems();
+      const existingName = allItems.find(
+        (i) => i.canonical_name.toLowerCase() === cleanItemName.toLowerCase()
+      );
+      if (existingName) {
+        const existingPrice = IN_MEMORY_CATALOG_PRICES.get(existingName.id) ?? existingName.current_price;
+        return {
+          status: 'error',
+          message: `${existingName.canonical_name} already exists at ₹${existingPrice}/${existingName.unit_type}. Say 'rate … karo' to change it.`,
+          earcon: 'warning',
+        };
+      }
+
+      const existingAlias = allItems.find((i) =>
+        i.aliases.some((a) => a.toLowerCase() === cleanAlias)
+      );
+      if (existingAlias) {
+        return {
+          status: 'error',
+          message: `Alias "${cleanAlias}" is already mapped to "${existingAlias.canonical_name}".`,
+          earcon: 'warning',
+        };
+      }
+
+      for (const item of allItems) {
+        for (const a of item.aliases) {
+          if (trigramSimilarity(a, cleanAlias) >= 0.85) {
+            return {
+              status: 'error',
+              message: `Spoken alias "${cleanAlias}" is too similar to existing alias "${a}" for "${item.canonical_name}".`,
+              earcon: 'warning',
+            };
+          }
+        }
+      }
+    }
+
+    return {
+      status: 'ok',
+      action: 'register_catalog_item',
+      itemName: cleanItemName,
+      aliasText: cleanAlias,
+      unitType: rateRes.unit,
+      rate: rateRes.rate,
+      sellingMode: rateRes.sellingMode,
+      packLabel: rateRes.packLabel,
+      category: args.category || 'General',
+    };
+  }
+
+  // update_catalog_price
+  const cleanItemName = (args?.item_name || '').trim();
+  if (!cleanItemName) {
+    return {
+      status: 'error',
+      message: 'Invalid item_name',
+      earcon: 'warning',
+    };
+  }
+
+  const resolveRes = await resolveItem(cleanItemName, { supabaseClient: supabase });
+  if (resolveRes.status !== 'ok' || !resolveRes.item) {
+    const preCheck = parsePricePhrase(args?.new_price);
+    if (!preCheck.valid) {
+      return {
+        status: 'error',
+        message: `Invalid rate: "${args?.new_price}". ${preCheck.error || ''}`,
+        earcon: 'warning',
+      };
+    }
+    return {
+      status: resolveRes.status,
+      message: `Cannot update rate: item "${cleanItemName}" not found`,
+      earcon: 'warning',
+    };
+  }
+
+  const item = resolveRes.item;
+  const rateRes = resolveCatalogRate({
+    priceText: args?.new_price,
+    perQuantityText: args?.per_quantity_text,
+    unitType: item.unit_type,
+    category: (item as any).category,
+  });
+  if (!rateRes.ok) {
+    return {
+      status: rateRes.code === 'UNIT_MISMATCH' ? 'unit_mismatch' : 'error',
+      message: `Invalid rate: ${rateRes.error}`,
+      earcon: 'warning',
+    };
+  }
+
+  const itemId = item.id || (item as any).item_id;
+  const oldPrice = (!supabase && IN_MEMORY_CATALOG_PRICES.has(itemId))
+    ? IN_MEMORY_CATALOG_PRICES.get(itemId)!
+    : item.current_price;
+
+  return {
+    status: 'ok',
+    action: 'update_catalog_price',
+    itemName: item.canonical_name,
+    unitType: rateRes.unit,
+    rate: rateRes.rate,
+    sellingMode: rateRes.sellingMode,
+    packLabel: rateRes.packLabel,
+    existingItemId: itemId,
+    oldPrice,
+  };
+}
+
+/**
+ * Atomically claims and commits a pending voice catalog confirmation (R1.3).
+ * Never writes if expired, missing, wrong session, or already confirmed.
+ */
+export async function confirmPendingCatalogItem(
+  pendingId: string,
+  context: SessionContext,
+  supabaseClient?: any
+): Promise<ToolExecutionResult & { action?: 'register_catalog_item' | 'update_catalog_price' }> {
+  const supabase = supabaseClient !== undefined ? supabaseClient : getServerSupabase();
+
+  if (!context?.sessionId) {
+    return {
+      status: 'no_active_session',
+      message: 'No active billing session found.',
+      earcon: 'warning',
+    };
+  }
+
+  const pending = claimPendingCatalogConfirmation(pendingId, context.sessionId);
+  if (!pending) {
+    return {
+      status: 'error',
+      message: 'Pending catalogue confirmation expired, was cancelled, or was already saved.',
+      earcon: 'warning',
+    };
+  }
+
+  if (pending.action === 'register_catalog_item') {
+    const res = await handleRegisterCatalogItem(
+      {
+        item_name: pending.itemName,
+        alias_text: pending.aliasText,
+        price_text: pending.rate,
+        unit_type: pending.unitType,
+        category: pending.category,
+      },
+      supabase
+    );
+    if (res.status === 'ok' && pending.packLabel) {
+      return {
+        ...res,
+        action: pending.action,
+        message: `Registered "${pending.itemName}" at Rs ${pending.rate}/${pending.unitType} (${pending.packLabel})`,
+        data: { ...res.data, pack_label: pending.packLabel },
+      };
+    }
+    return { ...res, action: pending.action };
+  }
+
+  const res = await handleUpdateCatalogPrice(
+    {
+      item_name: pending.itemName,
+      new_price: pending.rate,
+    },
+    context,
+    supabase
+  );
+  if (res.status === 'ok' && pending.packLabel) {
+    return {
+      ...res,
+      action: pending.action,
+      message: `Updated catalog price of ${pending.itemName} from Rs ${pending.oldPrice} to Rs ${pending.rate}/${pending.unitType} (${pending.packLabel})`,
+      data: { ...res.data, pack_label: pending.packLabel },
+    };
+  }
+  return { ...res, action: pending.action };
 }
 
 /**

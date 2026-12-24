@@ -26,7 +26,7 @@ class ProtocolContractTest {
     @Test
     fun everyServerFixtureDecodesToAKnownType() {
         val files = fixtures("server")
-        assertEquals("expected 13 server fixtures", 13, files.size)
+        assertEquals("expected 15 server fixtures", 15, files.size)
         for (file in files) {
             val msg = ServerMessageDecoder.decode(file.readText())
             assertFalse("${file.name} decoded as Unknown", msg is ServerMessage.Unknown)
@@ -118,6 +118,8 @@ class ProtocolContractTest {
                 "pend_1734700000000_ab12cd", "b1f0a5c2-0000-4000-8000-000000000001",
             ),
             "dismiss_pending_item" to ClientMessage.DismissPendingItem("pend_1734700000000_ab12cd"),
+            "confirm_pending_catalog" to ClientMessage.ConfirmPendingCatalog("catpend_0123456789abcdef"),
+            "dismiss_pending_catalog" to ClientMessage.DismissPendingCatalog("catpend_0123456789abcdef"),
             "finalize_bill" to ClientMessage.FinalizeBill,
             "reopen_bill" to ClientMessage.ReopenBill(17),
         )

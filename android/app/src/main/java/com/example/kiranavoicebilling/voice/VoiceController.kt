@@ -59,6 +59,8 @@ data class VoiceUiState(
     val ptt: PttSnapshot = PttSnapshot(),
     /** Active pending ambiguity awaiting explicit operator confirmation (cleared on reconnect, A11). */
     val pendingConfirmation: ServerMessage.ItemConfirmationRequired? = null,
+    /** Active pending voice catalogue write awaiting Save/Cancel (cleared on reconnect, R1.3). */
+    val pendingCatalogConfirmation: ServerMessage.CatalogConfirmationRequired? = null,
     /** Non-null when server reports `minAndroidVersionCode` newer than this APK. */
     val updateRequired: Boolean = false,
     val diagnostics: TurnDiagnostics = TurnDiagnostics(),
@@ -185,7 +187,7 @@ class VoiceController(
             // A fresh socket cannot carry pending ambiguity state from the old one (plan A11).
             link.epoch.collect { ep ->
                 if (ep > 0) logEvent("ws open (epoch=$ep)")
-                _state.update { it.copy(voiceStatus = "idle", pendingConfirmation = null) }
+                _state.update { it.copy(voiceStatus = "idle", pendingConfirmation = null, pendingCatalogConfirmation = null) }
             }
         }
     }
@@ -283,6 +285,7 @@ class VoiceController(
                 session = null,
                 voiceStatus = "idle",
                 pendingConfirmation = null,
+                pendingCatalogConfirmation = null,
                 message = null,
                 failureCode = null,
             )
@@ -391,14 +394,14 @@ class VoiceController(
 
     fun startNewBill(): Boolean = (socket?.send(ClientMessage.StartNewBill) == true).also {
         if (it) {
-            _state.update { st -> st.copy(pendingConfirmation = null) }
+            _state.update { st -> st.copy(pendingConfirmation = null, pendingCatalogConfirmation = null) }
             logEvent("send start_new_bill")
         }
     }
 
     fun switchSession(sessionId: String): Boolean = (socket?.send(ClientMessage.SwitchSession(sessionId)) == true).also {
         if (it) {
-            _state.update { st -> st.copy(pendingConfirmation = null) }
+            _state.update { st -> st.copy(pendingConfirmation = null, pendingCatalogConfirmation = null) }
             logEvent("send switch_session")
         }
     }
@@ -417,6 +420,16 @@ class VoiceController(
             if (it) logEvent("dismiss pending $pendingId")
         }
 
+    fun confirmPendingCatalog(pendingId: String): Boolean =
+        (socket?.send(ClientMessage.ConfirmPendingCatalog(pendingId)) == true).also {
+            if (it) logEvent("confirm catalog $pendingId")
+        }
+
+    fun dismissPendingCatalog(pendingId: String): Boolean =
+        (socket?.send(ClientMessage.DismissPendingCatalog(pendingId)) == true).also {
+            if (it) logEvent("dismiss catalog $pendingId")
+        }
+
     private fun onLink(st: LinkState) {
         when (st) {
             is LinkState.Connecting ->
@@ -425,7 +438,7 @@ class VoiceController(
             is LinkState.Backoff -> {
                 ptt.onSocketClosed()
                 logEvent("ws backoff attempt=${st.attempt} delay=${st.delayMs}ms")
-                _state.update { it.copy(connection = Connection.Reconnecting, voiceStatus = "idle", pendingConfirmation = null) }
+                _state.update { it.copy(connection = Connection.Reconnecting, voiceStatus = "idle", pendingConfirmation = null, pendingCatalogConfirmation = null) }
             }
             is LinkState.AuthFailed -> {
                 ptt.onSocketClosed()
@@ -435,6 +448,7 @@ class VoiceController(
                         connection = Connection.Failed,
                         failureCode = st.httpCode,
                         pendingConfirmation = null,
+                        pendingCatalogConfirmation = null,
                         message = if (st.httpCode == 429) "Too many wrong PIN attempts - try again in 5 minutes" else "Wrong PIN",
                     )
                 }
@@ -443,7 +457,7 @@ class VoiceController(
                 _state.update { it.copy(connection = Connection.Failed, message = "Invalid server address") }
             LinkState.Stopped -> {
                 ptt.onSocketClosed()
-                _state.update { it.copy(connection = Connection.Disconnected, voiceStatus = "idle", pendingConfirmation = null) }
+                _state.update { it.copy(connection = Connection.Disconnected, voiceStatus = "idle", pendingConfirmation = null, pendingCatalogConfirmation = null) }
             }
         }
     }
@@ -460,6 +474,7 @@ class VoiceController(
                         session = msg.session,
                         updateRequired = outdated,
                         pendingConfirmation = null,
+                        pendingCatalogConfirmation = null,
                     )
                 }
                 msg.session?.let { _refresh.tryEmit(it.sessionId) }
@@ -501,6 +516,21 @@ class VoiceController(
                 logEvent("ambiguity ${msg.pendingId} (${msg.candidates.size} candidates)")
                 _state.update { it.copy(pendingConfirmation = msg, message = null) }
             }
+            is ServerMessage.CatalogConfirmationRequired -> {
+                ptt.onServerResult()
+                logEvent("catalog confirm ${msg.pendingId} (${msg.action})")
+                _state.update { it.copy(pendingCatalogConfirmation = msg, message = null) }
+            }
+            is ServerMessage.CatalogConfirmationResult -> {
+                logEvent("catalog_confirmation_result ${msg.status}")
+                _state.update {
+                    it.copy(
+                        pendingCatalogConfirmation = if (it.pendingCatalogConfirmation?.pendingId == msg.pendingId) null else it.pendingCatalogConfirmation,
+                        message = msg.message,
+                    )
+                }
+                if (msg.status == "ok") _catalogRefresh.tryEmit(Unit)
+            }
             is ServerMessage.ConfirmationResult -> {
                 logEvent("confirmation_result ${msg.status}")
                 _state.update {
@@ -516,6 +546,7 @@ class VoiceController(
                 _state.update {
                     it.copy(
                         pendingConfirmation = if (it.pendingConfirmation?.pendingId == msg.pendingId) null else it.pendingConfirmation,
+                        pendingCatalogConfirmation = if (it.pendingCatalogConfirmation?.pendingId == msg.pendingId) null else it.pendingCatalogConfirmation,
                     )
                 }
             }

@@ -27,6 +27,16 @@ export default function KiranaBillingApp() {
   const [micState, setMicState] = useState<'idle' | 'listening' | 'processing'>('idle');
   const [ambiguityState, setAmbiguityState] = useState<AmbiguityState | null>(null);
   const [pendingConfirmations, setPendingConfirmations] = useState<PendingConfirmationItem[]>([]);
+  const [pendingCatalogConfirmations, setPendingCatalogConfirmations] = useState<Array<{
+    pendingId: string;
+    action: 'register_catalog_item' | 'update_catalog_price';
+    itemName: string;
+    rate: number;
+    unitType: string;
+    packLabel?: string | null;
+    oldPrice?: number | null;
+    displayLabel: string;
+  }>>([]);
   const [unknownItemModal, setUnknownItemModal] = useState<{ isOpen: boolean; itemName: string; quantityText: string; quantity?: number; unit?: string } | null>(null);
   const [catalogNotification, setCatalogNotification] = useState<{ message: string; timestamp: number } | null>(null);
   const [sessionToast, setSessionToast] = useState<string | null>(null);
@@ -181,7 +191,7 @@ export default function KiranaBillingApp() {
     const connectWebSocket = () => {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const host = window.location.host;
-      const wsUrl = `${protocol}//${host}/ws/live?pin=${encodeURIComponent(shopPin)}`;
+      const wsUrl = `${protocol}//${host}/ws/live?pin=${encodeURIComponent(shopPin)}&caps=catalog_confirm`;
 
       console.log('[App] Connecting WebSocket to:', wsUrl);
       ws = new WebSocket(wsUrl);
@@ -354,12 +364,48 @@ export default function KiranaBillingApp() {
 
             case 'pending_dismissed':
               setPendingConfirmations((prev) => prev.filter((p) => p.pendingId !== msg.pendingId));
+              setPendingCatalogConfirmations((prev) => prev.filter((p) => p.pendingId !== msg.pendingId));
+              break;
+
+            case 'catalog_confirmation_required':
+              setPendingCatalogConfirmations((prev) => {
+                if (prev.some((p) => p.pendingId === msg.pendingId)) return prev;
+                return [
+                  ...prev,
+                  {
+                    pendingId: msg.pendingId,
+                    action: msg.action,
+                    itemName: msg.itemName,
+                    rate: msg.rate,
+                    unitType: msg.unitType,
+                    packLabel: msg.packLabel,
+                    oldPrice: msg.oldPrice,
+                    displayLabel: msg.displayLabel,
+                  },
+                ];
+              });
+              break;
+
+            case 'catalog_confirmation_result':
+              setPendingCatalogConfirmations((prev) => prev.filter((p) => p.pendingId !== msg.pendingId));
+              if (msg.status === 'ok') {
+                setCatalogNotification({
+                  type: msg.action === 'update_catalog_price' ? 'update' : 'register',
+                  message: msg.message || 'Catalogue updated',
+                });
+              } else {
+                setAmbiguityState({
+                  type: 'error',
+                  message: msg.message || 'Catalogue save failed',
+                });
+              }
               break;
 
             case 'session_updated':
               setSession(msg.session);
               sessionRef.current = msg.session;
               setPendingConfirmations([]);
+              setPendingCatalogConfirmations([]);
               if (msg.session?.sessionId) {
                 fetchSessionItems(msg.session.sessionId);
               }
@@ -1023,6 +1069,42 @@ export default function KiranaBillingApp() {
                 })
               }
             />
+
+            {/* Pending Voice Catalogue Save/Cancel Cards (R1.3) */}
+            {pendingCatalogConfirmations.map((cat) => (
+              <div
+                key={cat.pendingId}
+                className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
+                    {cat.action === 'update_catalog_price' ? 'Confirm Rate Change' : 'Confirm New Catalogue Item'}
+                  </p>
+                  <p className="text-sm font-bold text-slate-900 mt-0.5">{cat.displayLabel}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      wsRef.current?.send(JSON.stringify({ type: 'dismiss_pending_catalog', pendingId: cat.pendingId }));
+                      setPendingCatalogConfirmations((prev) => prev.filter((p) => p.pendingId !== cat.pendingId));
+                    }}
+                    className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      wsRef.current?.send(JSON.stringify({ type: 'confirm_pending_catalog', pendingId: cat.pendingId }));
+                    }}
+                    className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+            ))}
 
             {/* Active Bill Customer & State Bar */}
             {session && (

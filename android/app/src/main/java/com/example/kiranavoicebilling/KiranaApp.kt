@@ -24,8 +24,8 @@ class AppContainer(
     // OkHttp-only transport; deliberately unpinned (Cloud Run certs rotate). Do not add CertificatePinner until OkHttp > 5.5.1 (CVE-2026-129482).
     val okHttp: OkHttpClient = OkHttpClient.Builder().build()
 
-    /** Sent as the `X-Client` header: android/<versionName>(<versionCode>); proto=<n>. */
-    val clientInfo = "android/${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE}); proto=${ProtocolInfo.PROTOCOL_VERSION}"
+    /** Sent as the `X-Client` header: android/<versionName>(<versionCode>); proto=<n>; caps=<caps>. */
+    val clientInfo = "android/${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE}); proto=${ProtocolInfo.PROTOCOL_VERSION}; caps=${ProtocolInfo.CAPABILITIES}"
 }
 
 class KiranaApp : Application() {

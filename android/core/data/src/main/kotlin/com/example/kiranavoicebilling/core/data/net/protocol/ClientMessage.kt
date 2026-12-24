@@ -51,6 +51,14 @@ sealed class ClientMessage(val type: String) {
         override fun fields() = mapOf("pendingId" to JsonPrimitive(pendingId))
     }
 
+    data class ConfirmPendingCatalog(val pendingId: String) : ClientMessage("confirm_pending_catalog") {
+        override fun fields() = mapOf("pendingId" to JsonPrimitive(pendingId))
+    }
+
+    data class DismissPendingCatalog(val pendingId: String) : ClientMessage("dismiss_pending_catalog") {
+        override fun fields() = mapOf("pendingId" to JsonPrimitive(pendingId))
+    }
+
     data object FinalizeBill : ClientMessage("finalize_bill")
 
     data class ReopenBill(val tokenNumber: Int) : ClientMessage("reopen_bill") {

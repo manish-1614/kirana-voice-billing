@@ -290,7 +290,8 @@ export async function runBridgeTests() {
   bridgeForClose.destroy();
   function createTestBridge(
     sessionId = 'test-session-123',
-    dispatcher?: (toolName: string, args: any, context: SessionContext) => Promise<any>
+    dispatcher?: (toolName: string, args: any, context: SessionContext) => Promise<any>,
+    extraOpts?: { supportsCatalogConfirm?: boolean; requireCatalogConfirm?: boolean }
   ) {
     const clientWs = new MockWs();
     const geminiWs = new MockWs();
@@ -307,6 +308,8 @@ export async function runBridgeTests() {
       geminiWs: geminiWs as any,
       dispatcher,
       supabaseClient: null,
+      supportsCatalogConfirm: extraOpts?.supportsCatalogConfirm,
+      requireCatalogConfirm: extraOpts?.requireCatalogConfirm ?? false,
     });
     geminiWs.simulateIncoming({ setupComplete: {} });
     return { bridge: testBridge, clientWs, geminiWs, sessionContext: sessionCtx };
@@ -711,7 +714,111 @@ export async function runBridgeTests() {
   t23.bridge.destroy();
   console.log('✅ Test 23 Passed: per_quantity_text passed through and formatted with computed rate.');
 
-  console.log('\n🎉 ALL 23 GEMINI LIVE BRIDGE TESTS PASSED SUCCESSFULLY!');
+  // Test 24 (R1.3): voice register_catalog_item parks confirmation card & blocks dependent line
+  console.log('Testing Test 24: voice catalog write parked until Save, dependent line blocked...');
+  resetInMemoryStore();
+  const t24 = createTestBridge('session-t24', undefined, {
+    supportsCatalogConfirm: true,
+    requireCatalogConfirm: true,
+  });
+  t24.geminiWs.simulateIncoming({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'call_reg_24',
+          name: 'register_catalog_item',
+          args: { item_name: 'Gota Sarso', price_text: '25', per_quantity_text: '250g', unit_type: 'g' },
+        },
+        {
+          id: 'call_add_24',
+          name: 'add_line_item',
+          args: { item_name: 'Gota Sarso', quantity_text: '500g' },
+        },
+      ],
+    },
+  });
+  await (t24.bridge as any).toolExecutionQueue;
+  const t24Msgs = t24.clientWs.sentMessages.map((m) => JSON.parse(m));
+  const t24Card = t24Msgs.find((m) => m.type === 'catalog_confirmation_required');
+  assert(Boolean(t24Card), 'catalog_confirmation_required card must be emitted');
+  assert(t24Card.displayLabel === 'Gota Sarso — ₹100/kg (₹25 per 250g)', `Unexpected displayLabel: ${t24Card.displayLabel}`);
+  const t24ToolResults = t24Msgs.filter((m) => m.type === 'tool_result');
+  assert(t24ToolResults.some((m) => m.tool === 'add_line_item' && m.status === 'error' && m.message?.includes('Blocked:')), 'Same-burst dependent line must be blocked');
+  assert((IN_MEMORY_SESSION_ITEMS.get('session-t24') || []).length === 0, 'No bill line may be inserted before Save');
+  t24.bridge.destroy();
+  console.log('✅ Test 24 Passed: voice catalog write parked and dependent line blocked.');
+
+  // Test 25 (R1.3): older client without catalog_confirm gets error, never a silent write
+  console.log('Testing Test 25: older client refused without silent catalog write...');
+  const t25 = createTestBridge('session-t25', undefined, {
+    supportsCatalogConfirm: false,
+    requireCatalogConfirm: true,
+  });
+  t25.geminiWs.simulateIncoming({
+    toolCall: {
+      functionCalls: [
+        {
+          id: 'call_upd_25',
+          name: 'update_catalog_price',
+          args: { item_name: 'chini', new_price: '99' },
+        },
+      ],
+    },
+  });
+  await (t25.bridge as any).toolExecutionQueue;
+  const t25Msgs = t25.clientWs.sentMessages.map((m) => JSON.parse(m));
+  assert(!t25Msgs.some((m) => m.type === 'catalog_confirmation_required'), 'Must not send card to older client');
+  const t25Err = t25Msgs.find((m) => m.type === 'tool_result');
+  assert(t25Err?.status === 'error' && t25Err.message?.includes('update the app'), `Expected update-app error, got ${t25Err?.message}`);
+  t25.bridge.destroy();
+  console.log('✅ Test 25 Passed: older client receives error and no silent write.');
+
+  // Test 26 (R1.5): released HOLD that gets no tool call or turnComplete times out with clear message + heard text
+  console.log('Testing Test 26: server-side no-tool-call timeout includes heard transcript...');
+  const t26Client = new MockWs();
+  const t26Gemini = new MockWs();
+  const t26Bridge = new GeminiLiveBridge({
+    apiKey: 'mock-key',
+    clientWs: t26Client as any,
+    sessionContext: { sessionId: 'session-t26', customerNumber: 1, sessionDate: '2026-12-24', status: 'open' },
+    geminiWs: t26Gemini as any,
+    supabaseClient: null,
+    noToolCallTimeoutMs: 40,
+  });
+  t26Gemini.simulateIncoming({ setupComplete: {} });
+  t26Bridge.startSpeech();
+  t26Gemini.simulateIncoming({ serverContent: { modelTurn: { parts: [{ text: 'gota sars' }] } } });
+  t26Bridge.stopSpeech({ audioMsSent: 600, prerollMs: 300 });
+  await new Promise((r) => setTimeout(r, 90));
+  const t26Timeout = t26Client.sentMessages.map((m) => JSON.parse(m)).find((m) => m.type === 'tool_result' && m.status === 'no_tool_call');
+  assert(Boolean(t26Timeout), 'Timeout must emit no_tool_call tool_result');
+  assert(t26Timeout.message?.includes('gota sars'), `Expected heard text in timeout message, got: ${t26Timeout.message}`);
+  t26Bridge.destroy();
+  console.log('✅ Test 26 Passed: timeout surfaces plain message with heard transcript.');
+
+  // Test 27 (R1.6): default Gemini model is pinned (not a -latest alias)
+  console.log('Testing Test 27: default GEMINI_MODEL is pinned...');
+  const savedModel = process.env.GEMINI_MODEL;
+  delete process.env.GEMINI_MODEL;
+  const t27Client = new MockWs();
+  const t27Gemini = new MockWs();
+  const t27Bridge = new GeminiLiveBridge({
+    apiKey: 'mock-key',
+    clientWs: t27Client as any,
+    sessionContext: { sessionId: 'session-t27', customerNumber: 1, sessionDate: '2026-12-24', status: 'open' },
+    geminiWs: t27Gemini as any,
+    supabaseClient: null,
+  });
+  const t27Setup = JSON.parse(t27Gemini.sentMessages[0]);
+  assert(
+    typeof t27Setup.setup?.model === 'string' && !t27Setup.setup.model.endsWith('-latest'),
+    `Default model must be pinned, got: ${t27Setup.setup?.model}`
+  );
+  t27Bridge.destroy();
+  if (savedModel !== undefined) process.env.GEMINI_MODEL = savedModel;
+  console.log('✅ Test 27 Passed: default model pinned to', t27Setup.setup.model);
+
+  console.log('\n🎉 ALL 27 GEMINI LIVE BRIDGE TESTS PASSED SUCCESSFULLY!');
 }
 
 // Direct execution support

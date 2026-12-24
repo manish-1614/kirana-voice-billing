@@ -24,6 +24,7 @@ import {
   getSessionById,
   createNewSession,
   confirmPendingCandidateItem,
+  confirmPendingCatalogItem,
   dispatchToolCall,
   SessionContext,
 } from './lib/tool-dispatcher';
@@ -31,8 +32,12 @@ import {
   dismissPendingConfirmation,
   clearPendingConfirmationsForSession,
 } from './lib/pending-item-confirmations';
+import {
+  dismissPendingCatalogConfirmation,
+  clearPendingCatalogConfirmationsForSession,
+} from './lib/pending-catalog-confirmations';
 import { AuthRateLimiter, authorize, extractPin, getClientKey } from './lib/ws-auth';
-import { buildConnectionAck } from './lib/protocol';
+import { buildConnectionAck, clientSupportsCatalogConfirm } from './lib/protocol';
 
 const isProduction = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
 const dev = !isProduction;
@@ -242,7 +247,10 @@ export async function handleSwitchSession({
   clientSessions,
   bridge = null,
   lookupSession = (id) => getSessionById(id),
-  clearPending = clearPendingConfirmationsForSession,
+  clearPending = (sid: string) => {
+    clearPendingConfirmationsForSession(sid);
+    clearPendingCatalogConfirmationsForSession(sid);
+  },
   broadcast = broadcastToClients,
 }: SwitchSessionDeps): Promise<SessionContext | null> {
   const sessionId = typeof requestedSessionId === 'string' ? requestedSessionId.trim() : '';
@@ -427,11 +435,17 @@ async function startServer() {
 
       // 2. Initialize Gemini Live Bridge if API key is present
       let bridge: GeminiLiveBridge | null = null;
+      const supportsCatalogConfirm = clientSupportsCatalogConfirm(
+        req.headers as Record<string, string | string[] | undefined>,
+        query as Record<string, string | string[] | undefined>
+      );
+
       if (geminiApiKey && !geminiApiKey.includes('your-gemini-api-key')) {
         bridge = new GeminiLiveBridge({
           apiKey: geminiApiKey,
           clientWs: ws,
           sessionContext: activeSession,
+          supportsCatalogConfirm,
           onContextChange: (newContext) => {
             console.log(`[WS] Session context updated: Token #${newContext.customerNumber} (${newContext.sessionId})`);
             clientSessions.set(ws, newContext.sessionId);
@@ -591,6 +605,59 @@ async function startServer() {
                 break;
               }
 
+              case 'confirm_pending_catalog': {
+                console.log(`[WS] Catalog confirmation requested for pending ID: ${msg.pendingId}`);
+                if (!msg.pendingId) {
+                  ws.send(JSON.stringify({
+                    type: 'catalog_confirmation_result',
+                    status: 'error',
+                    pendingId: msg.pendingId,
+                    message: 'Missing pendingId for catalogue confirmation.',
+                  }));
+                  break;
+                }
+
+                const boundSessionId = clientSessions.get(ws);
+                const currentContext = bridge
+                  ? bridge.getSessionContext()
+                  : await getOrCreateActiveSession(boundSessionId);
+
+                const result = await confirmPendingCatalogItem(msg.pendingId, currentContext);
+
+                ws.send(JSON.stringify({
+                  type: 'catalog_confirmation_result',
+                  status: result.status,
+                  pendingId: msg.pendingId,
+                  action: result.action,
+                  message: result.message,
+                  data: result.data,
+                }));
+
+                if (result.status === 'ok') {
+                  ws.send(JSON.stringify({
+                    type: 'tool_result',
+                    status: 'ok',
+                    earcon: 'chime',
+                    tool: result.action || 'register_catalog_item',
+                    message: result.message,
+                    data: result.data,
+                  }));
+                  (globalThis as any).__broadcastCatalogUpdate?.();
+                }
+                break;
+              }
+
+              case 'dismiss_pending_catalog': {
+                console.log(`[WS] Catalog dismiss requested for pending ID: ${msg.pendingId}`);
+                const boundSessionId = clientSessions.get(ws) || '';
+                dismissPendingCatalogConfirmation(msg.pendingId, boundSessionId);
+                ws.send(JSON.stringify({
+                  type: 'pending_dismissed',
+                  pendingId: msg.pendingId,
+                }));
+                break;
+              }
+
               case 'finalize_bill': {
                 console.log('[WS] Manual finalize_bill requested by client');
                 const boundSessionId = clientSessions.get(ws);
@@ -650,6 +717,7 @@ async function startServer() {
         const sessId = clientSessions.get(ws);
         if (sessId) {
           clearPendingConfirmationsForSession(sessId);
+          clearPendingCatalogConfirmationsForSession(sessId);
         }
         clientSessions.delete(ws);
         const activeBridge = clientBridges.get(ws);
@@ -664,6 +732,7 @@ async function startServer() {
         const sessId = clientSessions.get(ws);
         if (sessId) {
           clearPendingConfirmationsForSession(sessId);
+          clearPendingCatalogConfirmationsForSession(sessId);
         }
         clientSessions.delete(ws);
         const activeBridge = clientBridges.get(ws);

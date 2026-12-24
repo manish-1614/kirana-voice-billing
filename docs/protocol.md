@@ -32,7 +32,7 @@ If both are present the header wins. The server compares in constant time and ra
 
 Prefer the header: query strings appear in Cloud Run request logs.
 
-Optional client identification header on every request: `X-Client: android/<versionName>(<versionCode>); proto=<n>`.
+Optional client identification header on every request: `X-Client: android/<versionName>(<versionCode>); proto=<n>; caps=catalog_confirm`. Browser clients pass `?caps=catalog_confirm` on `/ws/live` to advertise Save/Cancel card support. Clients without `catalog_confirm` (or `proto >= 2`) receive an error instead of a silent write on voice catalogue mutations.
 
 ## 3. WebSocket `/ws/live`
 
@@ -63,6 +63,8 @@ Hold-to-talk sequence: `mic_start` → pre-roll audio (last ~300 ms captured bef
 | `switch_session` | `sessionId` | Binds this socket to an existing bill. Replies `session_updated`, or `error{code:"SESSION_NOT_FOUND"}` and the binding is unchanged. |
 | `confirm_pending_item` | `pendingId`, `selectedCandidateId` | Confirms one candidate of an ambiguous item. Replies `confirmation_result` (+ `tool_result` on success). |
 | `dismiss_pending_item` | `pendingId` | Drops the pending ambiguity. Replies `pending_dismissed`. |
+| `confirm_pending_catalog` | `pendingId` | Saves a parked voice catalogue registration or price change (R1.3). Replies `catalog_confirmation_result` (+ `tool_result` + `catalog_changed` on success). |
+| `dismiss_pending_catalog` | `pendingId` | Cancels a parked voice catalogue write without modifying the catalogue. Replies `pending_dismissed`. |
 | `finalize_bill` | — | Deterministically finalizes the bound bill (no Gemini). Replies `tool_result` (+ `session_updated`). |
 | `reopen_bill` | `tokenNumber` | Reopens a finalized bill by its token. Replies `tool_result` (+ `session_updated`). |
 
@@ -78,6 +80,8 @@ Unknown client message types are logged and ignored.
 | `voice_detected` | `tool`, `detectedSpeech`, `args` | A tool call was recognized from speech, before it runs. |
 | `tool_result` | `tool`, `status`, `earcon`, `message`, `data`, `detectedSpeech`, `args`, `session`, `latency{geminiLiveMs,dbCommitMs,totalMs}`, `telemetry{audioMsSent,prerollMs}` | Outcome of a tool call. Some paths send only `status`, `message`, `earcon` (and `tool`, `data`, `session`). |
 | `item_confirmation_required` | `pendingId`, `originalCallId`, `utteranceQuery`, `itemName`, `quantityDisplay`, `candidates[]`, `session` | An item was ambiguous and was **not** added. |
+| `catalog_confirmation_required` | `pendingId`, `originalCallId`, `action`, `itemName`, `rate`, `unitType`, `sellingMode`, `packLabel?`, `oldPrice?`, `displayLabel`, `session` | A voice catalogue write was parked and **not** saved yet. Expires after 5 minutes or on reconnect/switch. |
+| `catalog_confirmation_result` | `status`, `pendingId`, `action?`, `message`, `data?` | Result of `confirm_pending_catalog`. |
 | `confirmation_result` | `status`, `pendingId`, `message`, `data` | Result of `confirm_pending_item`. |
 | `pending_dismissed` | `pendingId` | Result of `dismiss_pending_item`. |
 | `session_updated` | `session`, `message?` | The bound bill changed (new bill, switch, finalize, reopen, customer name). Sent only to sockets bound to that bill (plus the requester). |

@@ -72,6 +72,7 @@ import com.example.kiranavoicebilling.core.data.net.normalizeServerAddress
 import com.example.kiranavoicebilling.core.domain.format.MoneyFormat
 import com.example.kiranavoicebilling.core.domain.model.BillLine
 import com.example.kiranavoicebilling.ui.billing.AmbiguityBanner
+import com.example.kiranavoicebilling.ui.billing.CatalogConfirmationCard
 import com.example.kiranavoicebilling.ui.billing.BillTable
 import com.example.kiranavoicebilling.ui.billing.ControlsBar
 import com.example.kiranavoicebilling.ui.billing.CustomerNameField
@@ -237,6 +238,8 @@ fun BillingScreen(
     onSaveCustomerName: (String) -> Unit,
     onConfirmPending: (pendingId: String, candidateId: String) -> Unit,
     onDismissPending: (pendingId: String) -> Unit,
+    onConfirmCatalogPending: (pendingId: String) -> Unit = {},
+    onDismissCatalogPending: (pendingId: String) -> Unit = {},
     micDevices: List<MicInputDevice> = listOf(MicInputDevice.SYSTEM_DEFAULT),
     selectedMicKey: String? = null,
     onSelectMic: (MicInputDevice) -> Unit = {},
@@ -293,6 +296,14 @@ fun BillingScreen(
                         prompt = prompt,
                         onConfirm = onConfirmPending,
                         onDismiss = onDismissPending,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+                state.pendingCatalogConfirmation?.let { prompt ->
+                    CatalogConfirmationCard(
+                        prompt = prompt,
+                        onSave = onConfirmCatalogPending,
+                        onCancel = onDismissCatalogPending,
                         modifier = Modifier.padding(bottom = 8.dp),
                     )
                 }

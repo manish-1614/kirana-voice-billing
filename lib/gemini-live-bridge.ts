@@ -19,12 +19,14 @@
 import WebSocket from 'ws';
 import {
   dispatchToolCall,
+  prepareCatalogConfirmation,
   GEMINI_TOOL_DECLARATIONS,
   SessionContext,
   ToolExecutionResult,
 } from './tool-dispatcher';
 import { planToolCallBatch, PlannedToolCall } from './tool-call-batch';
 import { registerPendingConfirmation } from './pending-item-confirmations';
+import { registerPendingCatalogConfirmation } from './pending-catalog-confirmations';
 import { normalizeHinglish } from './item-resolver';
 import { coercePriceOverride } from './price-parser';
 import { resolveCatalogRate } from './billing/catalog-rate';
@@ -38,6 +40,12 @@ export interface GeminiBridgeOptions {
   geminiWs?: WebSocket;
   dispatcher?: (toolName: string, args: any, context: SessionContext) => Promise<ToolExecutionResult>;
   supabaseClient?: any;
+  /** Whether the connected client supports the R1.3 catalog confirmation card. */
+  supportsCatalogConfirm?: boolean;
+  /** Defaults to true (fail-closed: never write voice catalog changes without Save). */
+  requireCatalogConfirm?: boolean;
+  /** Server-side timeout after stopSpeech/sendUserText if Gemini emits no tool call or turnComplete (R1.5). */
+  noToolCallTimeoutMs?: number;
 }
 
 export class GeminiLiveBridge {
@@ -50,6 +58,11 @@ export class GeminiLiveBridge {
   private customGeminiWs?: WebSocket;
   private dispatcher?: (toolName: string, args: any, context: SessionContext) => Promise<ToolExecutionResult>;
   private supabaseClient?: any;
+  private supportsCatalogConfirm: boolean;
+  private requireCatalogConfirm: boolean;
+  private noToolCallTimeoutMs: number;
+  private turnTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastTurnTranscript = '';
 
   private isGeminiReady = false;
   private isDestroyed = false;
@@ -81,11 +94,16 @@ export class GeminiLiveBridge {
     this.apiKey = options.apiKey;
     this.clientWs = options.clientWs;
     this.sessionContext = options.sessionContext;
-    this.model = options.model || process.env.GEMINI_MODEL || 'models/gemini-2.5-flash-native-audio-latest';
+    // Pinned model ID (R1.6) — avoids silent drift from the `-latest` alias.
+    // Source: https://ai.google.dev/gemini-api/docs/models & deprecation schedule (preview-12-2025 shutdown: 2027-03-31; successor: gemini-live-1).
+    this.model = options.model || process.env.GEMINI_MODEL || 'models/gemini-2.5-flash-native-audio-preview-12-2025';
     this.onContextChange = options.onContextChange;
     this.customGeminiWs = options.geminiWs;
     this.dispatcher = options.dispatcher;
     this.supabaseClient = options.supabaseClient;
+    this.supportsCatalogConfirm = options.supportsCatalogConfirm ?? false;
+    this.requireCatalogConfirm = options.requireCatalogConfirm ?? true;
+    this.noToolCallTimeoutMs = options.noToolCallTimeoutMs ?? 6000;
 
     this.connect();
   }
@@ -269,11 +287,48 @@ export class GeminiLiveBridge {
     this.geminiWs.send(JSON.stringify(audioMessage));
   }
 
+  private clearTurnTimeout() {
+    if (this.turnTimeoutTimer) {
+      clearTimeout(this.turnTimeoutTimer);
+      this.turnTimeoutTimer = null;
+    }
+  }
+
+  private armTurnTimeout() {
+    this.clearTurnTimeout();
+    if (this.noToolCallTimeoutMs <= 0) return;
+    this.turnTimeoutTimer = setTimeout(() => {
+      this.turnTimeoutTimer = null;
+      if (!this.hasUtteranceActive || this.hasToolCallInTurn || this.isToolTurnPending || this.isDestroyed) {
+        return;
+      }
+      this.hasUtteranceActive = false;
+      const heard = this.lastTurnTranscript.trim();
+      const message = heard
+        ? `Could not save command (heard: "${heard}") — please retry / आवाज़ समझ नहीं आई`
+        : 'No item or command recognized — please try again / आवाज़ समझ नहीं आई';
+      this.notifyClient({
+        type: 'tool_result',
+        tool: 'none',
+        status: 'no_tool_call',
+        earcon: 'warning',
+        message,
+        session: this.sessionContext,
+      });
+      this.notifyClient({
+        type: 'status_change',
+        status: 'ready',
+      });
+    }, this.noToolCallTimeoutMs);
+  }
+
   /**
    * Triggered when Hold-to-Talk button is pressed:
    * Sends explicit activityStart signal to Gemini Live per manual activity protocol
    */
   public startSpeech() {
+    this.clearTurnTimeout();
+    this.lastTurnTranscript = '';
     this.audioChunks = [];
     this.totalBufferedBytes = 0;
     this.utteranceStartTime = Date.now();
@@ -353,12 +408,15 @@ export class GeminiLiveBridge {
       type: 'status_change',
       status: 'processing',
     });
+    this.armTurnTimeout();
   }
 
   /**
    * Immediately aborts active speech turn, clears buffers, and restores idle status
    */
   public cancelSpeech() {
+    this.clearTurnTimeout();
+    this.lastTurnTranscript = '';
     this.audioChunks = [];
     this.totalBufferedBytes = 0;
     this.isSpeechQueued = false;
@@ -402,6 +460,7 @@ export class GeminiLiveBridge {
     this.utteranceEndTime = Date.now();
     this.hasToolCallInTurn = false;
     this.hasUtteranceActive = true;
+    this.lastTurnTranscript = text;
 
     const textMessage = {
       clientContent: {
@@ -422,6 +481,7 @@ export class GeminiLiveBridge {
       type: 'status_change',
       status: 'processing',
     });
+    this.armTurnTimeout();
   }
 
   /**
@@ -477,6 +537,7 @@ export class GeminiLiveBridge {
 
       // 2. Function calls via top-level toolCall
       if (response.toolCall?.functionCalls) {
+        this.clearTurnTimeout();
         this.hasToolCallInTurn = true;
         this.isToolTurnPending = true;
         const calls = response.toolCall.functionCalls.map((fc: any) => ({
@@ -500,6 +561,7 @@ export class GeminiLiveBridge {
           // Model text thoughts or reasoning: logged to server only, hidden from counter UI
           if (part.text) {
             console.log(`[Gemini Bridge] 💭 AI Thought: ${part.text.replace(/\n/g, ' ')}`);
+            this.lastTurnTranscript = part.text.trim();
           }
 
           // Check if function call arrived inside modelTurn
@@ -513,6 +575,7 @@ export class GeminiLiveBridge {
         }
 
         if (modelCalls.length > 0) {
+          this.clearTurnTimeout();
           this.hasToolCallInTurn = true;
           this.isToolTurnPending = true;
           this.toolExecutionQueue = this.toolExecutionQueue.then(() =>
@@ -521,14 +584,18 @@ export class GeminiLiveBridge {
         }
 
         if (response.serverContent.turnComplete) {
+          this.clearTurnTimeout();
           if (this.hasUtteranceActive && !this.hasToolCallInTurn && !this.isToolTurnPending) {
             this.hasUtteranceActive = false;
+            const heard = this.lastTurnTranscript.trim();
             this.notifyClient({
               type: 'tool_result',
               tool: 'none',
               status: 'no_tool_call',
               earcon: 'warning',
-              message: 'No item or quantity recognized / आवाज़ समझ नहीं आई',
+              message: heard
+                ? `No item or command recognized (heard: "${heard}") / आवाज़ समझ नहीं आई`
+                : 'No item or quantity recognized / आवाज़ समझ नहीं आई',
               session: this.sessionContext,
             });
           }
@@ -684,6 +751,104 @@ export class GeminiLiveBridge {
 
     // Priority 1: Execute all catalog mutations first
     for (const call of catalogCalls) {
+      if (this.requireCatalogConfirm && (call.name === 'register_catalog_item' || call.name === 'update_catalog_price')) {
+        const rawItemName = call.args?.item_name || call.args?.canonical_name || '';
+        const blockDependent = () => {
+          if (rawItemName) failedCatalogItems.add(normalizeHinglish(rawItemName));
+          if (call.args?.alias_text) failedCatalogItems.add(normalizeHinglish(call.args.alias_text));
+        };
+
+        if (!this.supportsCatalogConfirm) {
+          // Older app that cannot show the confirmation card: refuse, never silently write
+          blockDependent();
+          const updateRequiredMsg = 'Please update the app to save catalogue changes by voice.';
+          emitToolResultNotification(call, {
+            status: 'error',
+            earcon: 'warning',
+            message: updateRequiredMsg,
+            _telemetry: {
+              toolCallLatency: 0,
+              dbLatency: 0,
+              totalLatency: 0,
+              detectedSpeech: this.formatDetectedSpeech(call.name, call.args),
+            },
+          });
+          responsesByCallId.set(call.id, { status: 'error', message: updateRequiredMsg });
+          continue;
+        }
+
+        const prep = await prepareCatalogConfirmation(call.name, call.args, this.sessionContext, this.supabaseClient);
+        if (!('action' in prep)) {
+          // Validation or duplicate error: notify and block dependent lines
+          blockDependent();
+          emitToolResultNotification(call, {
+            ...prep,
+            _telemetry: {
+              toolCallLatency: 0,
+              dbLatency: 0,
+              totalLatency: 0,
+              detectedSpeech: this.formatDetectedSpeech(call.name, call.args),
+            },
+          });
+          responsesByCallId.set(call.id, { status: prep.status, message: prep.message });
+          continue;
+        }
+
+        // Valid catalog change: park for Save/Cancel confirmation & block same-burst dependent adds
+        blockDependent();
+        if (prep.itemName) failedCatalogItems.add(normalizeHinglish(prep.itemName));
+
+        const pending = registerPendingCatalogConfirmation({
+          originalCallId: call.id,
+          sessionId: this.sessionContext.sessionId,
+          action: prep.action,
+          itemName: prep.itemName,
+          aliasText: prep.aliasText,
+          unitType: prep.unitType,
+          rate: prep.rate,
+          sellingMode: prep.sellingMode,
+          packLabel: prep.packLabel,
+          category: prep.category,
+          existingItemId: prep.existingItemId,
+          oldPrice: prep.oldPrice,
+        });
+
+        this.notifyClient({
+          type: 'catalog_confirmation_required',
+          pendingId: pending.pendingId,
+          originalCallId: call.id,
+          action: pending.action,
+          itemName: pending.itemName,
+          rate: pending.rate,
+          unitType: pending.unitType,
+          sellingMode: pending.sellingMode,
+          packLabel: pending.packLabel ?? null,
+          oldPrice: pending.oldPrice ?? null,
+          displayLabel: pending.displayLabel,
+          session: this.sessionContext,
+        });
+
+        const confirmMsg = `Confirm to save: ${pending.displayLabel}`;
+        emitToolResultNotification(call, {
+          status: 'ambiguous',
+          earcon: 'warning',
+          message: confirmMsg,
+          data: { pendingId: pending.pendingId, action: pending.action },
+          _telemetry: {
+            toolCallLatency: this.utteranceEndTime ? Date.now() - this.utteranceEndTime : 0,
+            dbLatency: 0,
+            totalLatency: this.utteranceEndTime ? Date.now() - this.utteranceEndTime : 0,
+            detectedSpeech: this.formatDetectedSpeech(call.name, call.args),
+          },
+        });
+        responsesByCallId.set(call.id, {
+          status: 'confirmation_required',
+          message: confirmMsg,
+          data: { pendingId: pending.pendingId },
+        });
+        continue;
+      }
+
       const res = await executeCall(call);
       if (res.status !== 'ok') {
         const rawItemName = call.args?.item_name || call.args?.canonical_name || '';
@@ -926,6 +1091,7 @@ export class GeminiLiveBridge {
     this.isDestroyed = true;
     this.isGeminiReady = false;
     this.isReconnecting = false;
+    this.clearTurnTimeout();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

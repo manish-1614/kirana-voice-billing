@@ -1,0 +1,19 @@
+{
+  "type": "catalog_confirmation_required",
+  "pendingId": "catpend_0123456789abcdef",
+  "originalCallId": "call_cat_1",
+  "action": "register_catalog_item",
+  "itemName": "Gota Sarso",
+  "rate": 100,
+  "unitType": "kg",
+  "sellingMode": "loose_weight",
+  "packLabel": "₹25 per 250g",
+  "oldPrice": null,
+  "displayLabel": "Gota Sarso — ₹100/kg (₹25 per 250g)",
+  "session": {
+    "sessionId": "sess-1",
+    "customerNumber": 3,
+    "sessionDate": "2026-12-24",
+    "status": "open"
+  }
+}

@@ -107,6 +107,30 @@ sealed interface ServerMessage {
     ) : ServerMessage
 
     @Serializable
+    data class CatalogConfirmationRequired(
+        val pendingId: String,
+        val originalCallId: String? = null,
+        val action: String = "register_catalog_item",
+        val itemName: String = "",
+        val rate: Double = 0.0,
+        val unitType: String = "kg",
+        val sellingMode: String = "loose_weight",
+        val packLabel: String? = null,
+        val oldPrice: Double? = null,
+        val displayLabel: String = "",
+        val session: SessionDto? = null,
+    ) : ServerMessage
+
+    @Serializable
+    data class CatalogConfirmationResult(
+        val status: String? = null,
+        val pendingId: String? = null,
+        val action: String? = null,
+        val message: String? = null,
+        val data: JsonElement? = null,
+    ) : ServerMessage
+
+    @Serializable
     data class ConfirmationResult(
         val status: String? = null,
         val pendingId: String? = null,
@@ -163,6 +187,10 @@ object ServerMessageDecoder {
                 "tool_result" -> ProtocolJson.decodeFromJsonElement(ServerMessage.ToolResult.serializer(), obj)
                 "item_confirmation_required" ->
                     ProtocolJson.decodeFromJsonElement(ServerMessage.ItemConfirmationRequired.serializer(), obj)
+                "catalog_confirmation_required" ->
+                    ProtocolJson.decodeFromJsonElement(ServerMessage.CatalogConfirmationRequired.serializer(), obj)
+                "catalog_confirmation_result" ->
+                    ProtocolJson.decodeFromJsonElement(ServerMessage.CatalogConfirmationResult.serializer(), obj)
                 "confirmation_result" ->
                     ProtocolJson.decodeFromJsonElement(ServerMessage.ConfirmationResult.serializer(), obj)
                 "pending_dismissed" -> ProtocolJson.decodeFromJsonElement(ServerMessage.PendingDismissed.serializer(), obj)

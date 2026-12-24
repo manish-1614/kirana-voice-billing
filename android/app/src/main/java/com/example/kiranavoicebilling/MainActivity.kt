@@ -156,6 +156,8 @@ class MainActivity : ComponentActivity() {
                                 onSaveCustomerName = viewModel::updateCustomerName,
                                 onConfirmPending = viewModel::confirmPendingItem,
                                 onDismissPending = viewModel::dismissPendingItem,
+                                onConfirmCatalogPending = viewModel::confirmPendingCatalog,
+                                onDismissCatalogPending = viewModel::dismissPendingCatalog,
                                 micDevices = micDevices,
                                 selectedMicKey = current.preferredMicKey,
                                 onSelectMic = viewModel::selectMicDevice,
