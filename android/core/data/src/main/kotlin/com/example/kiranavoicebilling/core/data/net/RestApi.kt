@@ -264,6 +264,77 @@ class RestApi(
         execute(baseBuilder(url).post(json.toString().toRequestBody(JSON_MEDIA)).build())
     }
 
+    /** `POST /api/catalog/items` — create a new catalogue item (R2.1/R2.2). */
+    suspend fun createCatalogItem(
+        name: String,
+        priceText: String,
+        perQuantityText: String? = null,
+        unitType: String,
+        category: String = "General",
+        aliasText: String? = null,
+    ) {
+        val url = baseUrl.toHttpUrl().newBuilder().encodedPath("/api/catalog/items").build()
+        val json = buildJsonObject {
+            put("name", name)
+            put("priceText", priceText)
+            if (!perQuantityText.isNullOrBlank()) put("perQuantityText", perQuantityText)
+            put("unitType", unitType)
+            put("category", category)
+            if (!aliasText.isNullOrBlank()) put("aliasText", aliasText)
+        }
+        execute(baseBuilder(url).post(json.toString().toRequestBody(JSON_MEDIA)).build())
+    }
+
+    /** `PATCH /api/catalog/items {action: "price"}` — change catalogue price (R2.1/R2.2). */
+    suspend fun changeCatalogItemPrice(
+        itemId: String,
+        priceText: String,
+        perQuantityText: String? = null,
+        sessionId: String? = null,
+    ) {
+        val url = baseUrl.toHttpUrl().newBuilder().encodedPath("/api/catalog/items").build()
+        val json = buildJsonObject {
+            put("action", "price")
+            put("itemId", itemId)
+            put("priceText", priceText)
+            if (!perQuantityText.isNullOrBlank()) put("perQuantityText", perQuantityText)
+            if (!sessionId.isNullOrBlank()) put("sessionId", sessionId)
+        }
+        execute(baseBuilder(url).patch(json.toString().toRequestBody(JSON_MEDIA)).build())
+    }
+
+    /** `PATCH /api/catalog/items {action: "rename"}` */
+    suspend fun renameCatalogItem(itemId: String, newName: String) {
+        val url = baseUrl.toHttpUrl().newBuilder().encodedPath("/api/catalog/items").build()
+        val json = buildJsonObject {
+            put("action", "rename")
+            put("itemId", itemId)
+            put("newName", newName)
+        }
+        execute(baseBuilder(url).patch(json.toString().toRequestBody(JSON_MEDIA)).build())
+    }
+
+    /** `PATCH /api/catalog/items {action: "add_alias"}` */
+    suspend fun addCatalogItemAlias(itemId: String, aliasText: String) {
+        val url = baseUrl.toHttpUrl().newBuilder().encodedPath("/api/catalog/items").build()
+        val json = buildJsonObject {
+            put("action", "add_alias")
+            put("itemId", itemId)
+            put("aliasText", aliasText)
+        }
+        execute(baseBuilder(url).patch(json.toString().toRequestBody(JSON_MEDIA)).build())
+    }
+
+    /** `PATCH /api/catalog/items {action: "archive"}` — soft delete only. */
+    suspend fun archiveCatalogItem(itemId: String) {
+        val url = baseUrl.toHttpUrl().newBuilder().encodedPath("/api/catalog/items").build()
+        val json = buildJsonObject {
+            put("action", "archive")
+            put("itemId", itemId)
+        }
+        execute(baseBuilder(url).patch(json.toString().toRequestBody(JSON_MEDIA)).build())
+    }
+
     private fun baseBuilder(url: okhttp3.HttpUrl): Request.Builder =
         Request.Builder().url(url)
             .header("x-shop-pin", pin)

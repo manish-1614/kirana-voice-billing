@@ -1,0 +1,62 @@
+package com.example.kiranavoicebilling
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import com.example.kiranavoicebilling.core.data.db.CatalogItemEntity
+import com.example.kiranavoicebilling.ui.billing.CatalogSheet
+import com.example.kiranavoicebilling.ui.theme.KiranaVoiceBillingTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+
+class CatalogSheetTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    private val sampleItems = listOf(
+        CatalogItemEntity("item-1", "Sugar (Chini)", "kg", "loose_weight", 44.0, "Staples", true, null, null),
+        CatalogItemEntity("item-2", "Tata Salt 1kg", "packet", "fixed_unit", 28.0, "Staples", true, null, null),
+    )
+
+    @Test
+    fun searchFiltersListAndPriceChangeRequiresConfirm() {
+        var priceChange: Triple<String, String, String?>? = null
+        var archived: String? = null
+
+        rule.setContent {
+            KiranaVoiceBillingTheme {
+                CatalogSheet(
+                    items = sampleItems,
+                    error = null,
+                    onClearError = {},
+                    onCreateItem = { _, _, _, _, _ -> },
+                    onChangePrice = { id, price, per -> priceChange = Triple(id, price, per) },
+                    onRename = { _, _ -> },
+                    onAddAlias = { _, _ -> },
+                    onArchive = { archived = it },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        rule.onNodeWithText("Sugar (Chini)").assertIsDisplayed()
+        rule.onNodeWithTag("catalog_search_field").performTextInput("salt")
+        rule.onNodeWithText("Tata Salt 1kg").assertIsDisplayed()
+
+        rule.onNodeWithTag("catalog_edit_item-2").performClick()
+        rule.onNodeWithTag("catalog_edit_price_button").performClick()
+        assertNull("Price must not be submitted before confirmation", priceChange)
+        rule.onNodeWithTag("catalog_price_confirm").performClick()
+        assertEquals("item-2", priceChange?.first)
+
+        rule.onNodeWithTag("catalog_archive_item-2").performClick()
+        assertNull("Archive must require dialog confirmation", archived)
+        rule.onNodeWithTag("catalog_archive_confirm").performClick()
+        assertEquals("item-2", archived)
+    }
+}

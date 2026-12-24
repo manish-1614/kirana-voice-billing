@@ -234,6 +234,7 @@ fun BillingScreen(
     onReopen: () -> Unit,
     onNewBill: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenCatalog: () -> Unit = {},
     onSendUserText: (String) -> Unit,
     onSaveCustomerName: (String) -> Unit,
     onConfirmPending: (pendingId: String, candidateId: String) -> Unit,
@@ -470,6 +471,7 @@ fun BillingScreen(
                                     onReopen = onReopen,
                                     onNewBill = onNewBill,
                                     onHistory = onOpenHistory,
+                                    onOpenCatalog = onOpenCatalog,
                                     onSendUserText = onSendUserText,
                                 )
                             }
@@ -528,6 +530,7 @@ fun BillingScreen(
                                 onReopen = onReopen,
                                 onNewBill = onNewBill,
                                 onHistory = onOpenHistory,
+                                onOpenCatalog = onOpenCatalog,
                                 onSendUserText = onSendUserText,
                             )
                         }

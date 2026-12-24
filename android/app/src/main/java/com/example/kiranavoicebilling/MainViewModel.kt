@@ -69,6 +69,13 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val _recentBills = MutableStateFlow(RecentBillsState())
     val recentBills: StateFlow<RecentBillsState> = _recentBills
 
+    private val _catalogError = MutableStateFlow<String?>(null)
+    val catalogError: StateFlow<String?> = _catalogError
+
+    val catalogItems: StateFlow<List<CatalogItemEntity>> =
+        container.catalogRepo.activeItems
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val lines: StateFlow<List<BillLine>> = voice.state
         .flatMapLatest { st ->
@@ -402,6 +409,64 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun dismissPendingCatalog(pendingId: String) {
         voice.dismissPendingCatalog(pendingId)
+    }
+
+    // Catalogue management (R2.2)
+    fun clearCatalogError() {
+        _catalogError.value = null
+    }
+
+    fun refreshCatalogForce() {
+        launchApi(onError = { _catalogError.value = it }) { api ->
+            container.catalogRepo.refresh(api, force = true)
+        }
+    }
+
+    fun createCatalogItem(
+        name: String,
+        priceText: String,
+        perQuantityText: String?,
+        unitType: String,
+        category: String,
+    ) {
+        launchApi(onError = { _catalogError.value = it }) { api ->
+            _catalogError.value = null
+            api.createCatalogItem(name, priceText, perQuantityText, unitType, category)
+            container.catalogRepo.refresh(api, force = true)
+        }
+    }
+
+    fun changeCatalogItemPrice(itemId: String, priceText: String, perQuantityText: String?) {
+        launchApi(onError = { _catalogError.value = it }) { api ->
+            _catalogError.value = null
+            api.changeCatalogItemPrice(itemId, priceText, perQuantityText, voice.state.value.session?.sessionId)
+            container.catalogRepo.refresh(api, force = true)
+            voice.state.value.session?.sessionId?.let { refreshLines(it) }
+        }
+    }
+
+    fun renameCatalogItem(itemId: String, newName: String) {
+        launchApi(onError = { _catalogError.value = it }) { api ->
+            _catalogError.value = null
+            api.renameCatalogItem(itemId, newName)
+            container.catalogRepo.refresh(api, force = true)
+        }
+    }
+
+    fun addCatalogItemAlias(itemId: String, aliasText: String) {
+        launchApi(onError = { _catalogError.value = it }) { api ->
+            _catalogError.value = null
+            api.addCatalogItemAlias(itemId, aliasText)
+            container.catalogRepo.refresh(api, force = true)
+        }
+    }
+
+    fun archiveCatalogItem(itemId: String) {
+        launchApi(onError = { _catalogError.value = it }) { api ->
+            _catalogError.value = null
+            api.archiveCatalogItem(itemId)
+            container.catalogRepo.refresh(api, force = true)
+        }
     }
 
     // Recent bills paging (P3.5)

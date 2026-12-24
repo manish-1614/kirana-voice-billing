@@ -92,4 +92,35 @@ class RestApiTest {
             assertEquals(null, e.code)
         }
     }
+
+    @Test
+    fun catalogAdminEndpointsSendExpectedPayloads() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"item":{"id":"i1"}}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"item":{"id":"i1"}}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"item":{"id":"i1"}}"""))
+        server.enqueue(MockResponse().setResponseCode(201).setBody("""{"item":{"id":"i1"}}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"item":{"id":"i1","is_active":false}}"""))
+
+        api().createCatalogItem("Gota Sarso", "25", "250g", "kg", "Spices")
+        val createReq = server.takeRequest()
+        assertEquals("POST", createReq.method)
+        assertEquals("/api/catalog/items", createReq.path)
+        assertTrue(createReq.body.readUtf8().contains(""""perQuantityText":"250g""""))
+
+        api().changeCatalogItemPrice("i1", "30", "paav", "s1")
+        val priceReq = server.takeRequest()
+        assertEquals("PATCH", priceReq.method)
+        val priceBody = priceReq.body.readUtf8()
+        assertTrue(priceBody.contains(""""action":"price""""))
+        assertTrue(priceBody.contains(""""perQuantityText":"paav""""))
+
+        api().renameCatalogItem("i1", "Black Sarso")
+        assertTrue(server.takeRequest().body.readUtf8().contains(""""action":"rename""""))
+
+        api().addCatalogItemAlias("i1", "kali sarso")
+        assertTrue(server.takeRequest().body.readUtf8().contains(""""action":"add_alias""""))
+
+        api().archiveCatalogItem("i1")
+        assertTrue(server.takeRequest().body.readUtf8().contains(""""action":"archive""""))
+    }
 }

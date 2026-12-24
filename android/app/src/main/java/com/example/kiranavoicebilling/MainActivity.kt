@@ -36,6 +36,7 @@ import com.example.kiranavoicebilling.ui.BillingScreen
 import com.example.kiranavoicebilling.ui.DebugSheet
 import com.example.kiranavoicebilling.ui.PinScreen
 import com.example.kiranavoicebilling.ui.billing.AddUnknownItemDialog
+import com.example.kiranavoicebilling.ui.billing.CatalogSheet
 import com.example.kiranavoicebilling.ui.billing.EditItemSheet
 import com.example.kiranavoicebilling.ui.billing.RecentBillsSheet
 import com.example.kiranavoicebilling.ui.theme.KiranaVoiceBillingTheme
@@ -72,12 +73,15 @@ class MainActivity : ComponentActivity() {
                 val editVariants by viewModel.editVariants.collectAsStateWithLifecycle()
                 val recentBills by viewModel.recentBills.collectAsStateWithLifecycle()
                 val loadError by viewModel.loadError.collectAsStateWithLifecycle()
+                val catalogItems by viewModel.catalogItems.collectAsStateWithLifecycle()
+                val catalogError by viewModel.catalogError.collectAsStateWithLifecycle()
                 val micBlocked by viewModel.micBlockedNotice.collectAsStateWithLifecycle()
 
                 var showDebug by remember { mutableStateOf(false) }
                 var editingLine by remember { mutableStateOf<BillLine?>(null) }
                 var newItemPrefill by remember { mutableStateOf<String?>(null) }
                 var showHistory by remember { mutableStateOf(false) }
+                var showCatalog by remember { mutableStateOf(false) }
 
                 LaunchedEffect(settings?.keepScreenOn) {
                     if (settings?.keepScreenOn != false) {
@@ -151,6 +155,11 @@ class MainActivity : ComponentActivity() {
                                 onOpenHistory = {
                                     showHistory = true
                                     viewModel.loadRecentBills()
+                                },
+                                onOpenCatalog = {
+                                    showCatalog = true
+                                    viewModel.clearCatalogError()
+                                    viewModel.refreshCatalogForce()
                                 },
                                 onSendUserText = viewModel::sendUserText,
                                 onSaveCustomerName = viewModel::updateCustomerName,
@@ -228,6 +237,20 @@ class MainActivity : ComponentActivity() {
                                         showHistory = false
                                     },
                                     onDismiss = { showHistory = false },
+                                )
+                            }
+
+                            if (showCatalog) {
+                                CatalogSheet(
+                                    items = catalogItems,
+                                    error = catalogError,
+                                    onClearError = viewModel::clearCatalogError,
+                                    onCreateItem = viewModel::createCatalogItem,
+                                    onChangePrice = viewModel::changeCatalogItemPrice,
+                                    onRename = viewModel::renameCatalogItem,
+                                    onAddAlias = viewModel::addCatalogItemAlias,
+                                    onArchive = viewModel::archiveCatalogItem,
+                                    onDismiss = { showCatalog = false },
                                 )
                             }
                         }
