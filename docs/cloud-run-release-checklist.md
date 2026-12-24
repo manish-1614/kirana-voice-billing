@@ -11,7 +11,7 @@ Store all sensitive production credentials in **Google Secret Manager**. Never h
 ### Required Secrets in Secret Manager:
 | Secret Name | Description |
 | :--- | :--- |
-| `SHOP_PIN` | **Must NOT be `1234`**. 4–6 digit PIN guarding shop counter access. |
+| `SHOP_PIN` | **Must be at least 6 digits (R4.4) and NOT `1234`**. Production refuses to start otherwise. |
 | `GEMINI_API_KEY` | Server-side API key for Google Gemini Live Audio bridge. |
 | `SUPABASE_URL` | Authoritative PostgreSQL Supabase project endpoint. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Backend service key for atomic transactions and RPC execution. |
@@ -25,11 +25,11 @@ Store all sensitive production credentials in **Google Secret Manager**. Never h
 
 ## 2. Container Build & Packaging
 
-Build the container image using the hardened multi-stage Dockerfile (`node:20-alpine` + Corepack `pnpm`):
+Build the container image using the hardened multi-stage Dockerfile (`node:22-alpine` + pinned Corepack `pnpm@11.8.0`):
 
-```bash
-# Example Cloud Build / Artifact Registry submission:
-gcloud builds submit --tag gcr.io/YOUR_GCP_PROJECT/kirana-voice-billing:release-v1
+```powershell
+# Recommended helper (supports -DryRun and -RollbackRevision):
+.\scripts\deploy.ps1 -ProjectId YOUR_GCP_PROJECT -DryRun
 ```
 
 Verify that `.dockerignore` excludes:
@@ -44,22 +44,23 @@ Verify that `.dockerignore` excludes:
 
 Cloud Run must be configured with **single-instance concurrency** to preserve counter state consistency and eliminate split-brain billing.
 
-### Recommended Deployment Flags:
+### Recommended Deployment Flags (R5 / Q5.2):
 ```bash
-gcloud run deploy kirana-voice-billing \
-  --image gcr.io/YOUR_GCP_PROJECT/kirana-voice-billing:release-v1 \
+gcloud run deploy kirana-server \
+  --image asia-south1-docker.pkg.dev/YOUR_GCP_PROJECT/kirana/kirana-server:TAG \
   --region asia-south1 \
   --platform managed \
   --allow-unauthenticated \
-  --min-instances=1 \
+  --min-instances=0 \
   --max-instances=1 \
   --concurrency=80 \
-  --memory=1Gi \
+  --memory=512Mi \
   --cpu=1 \
   --timeout=3600 \
   --set-env-vars="NODE_ENV=production" \
   --set-secrets="SHOP_PIN=SHOP_PIN:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest,SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,NEXT_PUBLIC_SUPABASE_URL=NEXT_PUBLIC_SUPABASE_URL:latest,NEXT_PUBLIC_SUPABASE_ANON_KEY=NEXT_PUBLIC_SUPABASE_ANON_KEY:latest"
 ```
+> Keep `--min-instances=0` for low cost (request-based billing) or set `1` during shop hours if cold-start delay is unwanted. Always keep `--max-instances=1`.
 
 ### Key Architectural Constraints:
 1. **`--max-instances=1`**: Strictly required. Kirana Voice Billing uses an active in-memory session tracker and atomic sequence locks. Multiple container instances would fragment pending item confirmations and session tokens.
@@ -85,9 +86,12 @@ Before promoting traffic to the new revision, verify that all ordered SQL migrat
 7. `07_atomic_price_update.sql` — Atomic repricing RPC
 8. `08_release_bill_lifecycle_catalog.sql` — Finalized bill immutability, customer name search, loose-weight ceiling, and `register_catalog_item_and_add_line` RPC
 9. `09_merge_catalog_items.sql` — Safe duplicate SKU merge and alias redirection RPC
+10. `10_security_fixes.sql` — Revoke public/anon execute on `register_catalog_item_and_add_line`; filter `is_active` in `resolve_item_by_alias`
+11. `11_catalog_selling_mode.sql` — Default `kg` items (non-Oils) to `loose_weight` in `register_catalog_item` + read-only suspect audit query
+12. `12_drop_anon_read.sql` — Drop unused anon SELECT policies (after verifying no client uses anon key)
 
 > [!IMPORTANT]
-> Never re-apply or modify migrations `01` through `07`. Only apply new additive migrations `08` and `09`.
+> Take a backup first (`scripts/backup.ps1` → external folder). Never re-apply or modify migrations `01` through `09`. Only apply new additive migrations `10`, `11`, and `12`.
 
 ---
 
@@ -95,8 +99,10 @@ Before promoting traffic to the new revision, verify that all ordered SQL migrat
 
 Execute these checks on the live URL from a mobile device (Android Chrome):
 
-- [ ] **Liveness / Health Probe**: `curl -s https://<cloud-run-url>/api/health` returns `200 OK` with `{ "status": "healthy" }`.
-- [ ] **PIN Gate**: Accessing `/api/sessions` without `x-shop-pin` returns `401 Unauthorized`.
+- [ ] **Liveness / Health Probe**: `curl.exe -s https://<cloud-run-url>/api/health` returns `200 OK` with `{ "status": "healthy" }`.
+- [ ] **Detailed Health (PIN-protected, R4.5)**: `curl.exe -s -H "x-shop-pin: <PIN>" https://<cloud-run-url>/api/health/details` reports `db.status: "ok"` and `geminiConfigured: true`.
+- [ ] **PIN Gate & Rate Limit (Q5.5)**: Accessing `/api/sessions` without `x-shop-pin` returns `401 Unauthorized`; repeating wrong PIN 10+ times returns `429`.
+- [ ] **60-min WebSocket Reconnect (Q5.5)**: Session stays connected past 65 min and silently reconnects to the same bill.
 - [ ] **WebSocket Gateway**: Open the application, enter the production `SHOP_PIN`, and verify `Live Ready` green indicator.
 - [ ] **Hold-to-Talk Billing**: Hold mic and speak "chini aadha kilo"; verify that loose-weight ceiling calculates ₹58 for ₹115/kg Sugar.
 - [ ] **Finalize Bill**: Tap "Finalize Bill"; verify bill row lock, customer name lock, and status displays `Finalized (Read-only)`.
