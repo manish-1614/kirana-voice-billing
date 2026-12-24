@@ -1,5 +1,6 @@
 package com.example.kiranavoicebilling
 
+import kotlinx.coroutines.delay
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -31,6 +32,9 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.kiranavoicebilling.ui.connectionProblem
+import com.example.kiranavoicebilling.ui.ConnectionScreen
+import com.example.kiranavoicebilling.ui.ConnectionGate
 import com.example.kiranavoicebilling.core.domain.model.BillLine
 import com.example.kiranavoicebilling.diag.CrashLog
 import com.example.kiranavoicebilling.ui.BillingScreen
@@ -108,72 +112,170 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
                         )
                         else -> {
-                            BillingScreen(
-                                state = voiceState,
-                                lines = lines,
-                                suggestions = suggestions,
-                                loadError = loadError,
-                                twoPane = twoPane,
-                                onPress = { pointerId ->
-                                    if (!hasMicPermission()) {
-                                        val before = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
-                                        if (viewModel.onHoldWithoutMicPermission(before)) {
-                                            micPermission.launch(Manifest.permission.RECORD_AUDIO)
-                                        }
-                                        false
-                                    } else {
-                                        viewModel.press(pointerId)
-                                    }
-                                },
-                                micBlocked = micBlocked,
-                                onOpenAppSettings = {
-                                    startActivity(
-                                        Intent(
-                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                            Uri.fromParts("package", packageName, null),
-                                        ),
+                            val gated by viewModel.showConnectionPage.collectAsStateWithLifecycle()
+                            var hasNetwork by remember { mutableStateOf(true) }
+                            LaunchedEffect(gated) {
+                                if (gated) {
+                                    // Close what was open, so it does not reappear half-filled later.
+                                    editingLine = null
+                                    newItemPrefill = null
+                                    showHistory = false
+                                    showCatalog = false
+                                }
+                                while (gated) {
+                                    hasNetwork = viewModel.hasNetwork()
+                                    delay(2_000)
+                                }
+                            }
+                            ConnectionGate(
+                                showConnectionPage = gated,
+                                connectionPage = {
+                                    ConnectionScreen(
+                                        problem = connectionProblem(voiceState, hasNetwork),
+                                        serverUrl = current.serverUrl ?: BuildConfig.BASE_URL,
+                                        onRetry = viewModel::retry,
+                                        onChangeServerOrPin = viewModel::signOut,
+                                        onOpenDebug = { showDebug = true },
+                                        modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
                                     )
                                 },
-                                onRelease = viewModel::release,
-                                onPointerCancel = viewModel::pointerCancelled,
-                                onNoticeShown = viewModel::clearNotice,
-                                onRetry = viewModel::retry,
-                                onOpenDebug = { showDebug = true },
-                                onSuggestionQuery = viewModel::onSuggestionQuery,
-                                onManualAdd = viewModel::addManualItem,
-                                onOpenNewItem = { prefill -> newItemPrefill = prefill },
-                                onLineClick = { line ->
-                                    editingLine = line
-                                    viewModel.loadVariantsFor(line)
-                                },
-                                onUndo = viewModel::undoLastItem,
-                                onFinalize = viewModel::finalizeBill,
-                                onReopen = {
-                                    voiceState.session?.let { s ->
-                                        viewModel.reopenBill(s.customerNumber, s.sessionId)
+                            ) {
+                                BillingScreen(
+                                    state = voiceState,
+                                    lines = lines,
+                                    suggestions = suggestions,
+                                    loadError = loadError,
+                                    twoPane = twoPane,
+                                    onPress = { pointerId ->
+                                        if (!hasMicPermission()) {
+                                            val before = shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+                                            if (viewModel.onHoldWithoutMicPermission(before)) {
+                                                micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                            false
+                                        } else {
+                                            viewModel.press(pointerId)
+                                        }
+                                    },
+                                    micBlocked = micBlocked,
+                                    onOpenAppSettings = {
+                                        startActivity(
+                                            Intent(
+                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.fromParts("package", packageName, null),
+                                            ),
+                                        )
+                                    },
+                                    onRelease = viewModel::release,
+                                    onPointerCancel = viewModel::pointerCancelled,
+                                    onNoticeShown = viewModel::clearNotice,
+                                    onRetry = viewModel::retry,
+                                    onOpenDebug = { showDebug = true },
+                                    onSuggestionQuery = viewModel::onSuggestionQuery,
+                                    onManualAdd = viewModel::addManualItem,
+                                    onOpenNewItem = { prefill -> newItemPrefill = prefill },
+                                    onLineClick = { line ->
+                                        editingLine = line
+                                        viewModel.loadVariantsFor(line)
+                                    },
+                                    onUndo = viewModel::undoLastItem,
+                                    onFinalize = viewModel::finalizeBill,
+                                    onReopen = {
+                                        voiceState.session?.let { s ->
+                                            viewModel.reopenBill(s.customerNumber, s.sessionId)
+                                        }
+                                    },
+                                    onNewBill = viewModel::startNewBill,
+                                    onOpenHistory = {
+                                        showHistory = true
+                                        viewModel.loadRecentBills()
+                                    },
+                                    onOpenCatalog = {
+                                        showCatalog = true
+                                        viewModel.clearCatalogError()
+                                        viewModel.refreshCatalogForce()
+                                    },
+                                    onSendUserText = viewModel::sendUserText,
+                                    onSaveCustomerName = viewModel::updateCustomerName,
+                                    onConfirmPending = viewModel::confirmPendingItem,
+                                    onDismissPending = viewModel::dismissPendingItem,
+                                    onConfirmCatalogPending = viewModel::confirmPendingCatalog,
+                                    onDismissCatalogPending = viewModel::dismissPendingCatalog,
+                                    micDevices = micDevices,
+                                    selectedMicKey = current.preferredMicKey,
+                                    onSelectMic = viewModel::selectMicDevice,
+                                    modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
+                                )
+
+                                editingLine?.let { line ->
+                                    EditItemSheet(
+                                        line = line,
+                                        variants = editVariants,
+                                        onSave = { id, qty, price, variantId ->
+                                            viewModel.updateLineItem(id, qty, price, variantId)
+                                            editingLine = null
+                                        },
+                                        onDelete = { id ->
+                                            viewModel.deleteLineItem(id)
+                                            editingLine = null
+                                        },
+                                        onDismiss = { editingLine = null },
+                                    )
+                                }
+
+                                val sid = voiceState.session?.sessionId
+                                newItemPrefill?.let { prefill ->
+                                    if (sid != null) {
+                                        AddUnknownItemDialog(
+                                            sessionId = sid,
+                                            prefillName = prefill,
+                                            onSubmit = { req ->
+                                                viewModel.registerAndAddItem(req)
+                                                newItemPrefill = null
+                                            },
+                                            onDismiss = { newItemPrefill = null },
+                                        )
                                     }
-                                },
-                                onNewBill = viewModel::startNewBill,
-                                onOpenHistory = {
-                                    showHistory = true
-                                    viewModel.loadRecentBills()
-                                },
-                                onOpenCatalog = {
-                                    showCatalog = true
-                                    viewModel.clearCatalogError()
-                                    viewModel.refreshCatalogForce()
-                                },
-                                onSendUserText = viewModel::sendUserText,
-                                onSaveCustomerName = viewModel::updateCustomerName,
-                                onConfirmPending = viewModel::confirmPendingItem,
-                                onDismissPending = viewModel::dismissPendingItem,
-                                onConfirmCatalogPending = viewModel::confirmPendingCatalog,
-                                onDismissCatalogPending = viewModel::dismissPendingCatalog,
-                                micDevices = micDevices,
-                                selectedMicKey = current.preferredMicKey,
-                                onSelectMic = viewModel::selectMicDevice,
-                                modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
-                            )
+                                }
+
+                                if (showHistory) {
+                                    RecentBillsSheet(
+                                        sessions = recentBills.sessions,
+                                        hasMore = recentBills.hasMore,
+                                        loading = recentBills.loading,
+                                        error = recentBills.error,
+                                        onSearch = { q -> viewModel.loadRecentBills(q, append = false) },
+                                        onLoadMore = { viewModel.loadRecentBills(recentBills.lastQuery, append = true) },
+                                        onSwitch = { s ->
+                                            viewModel.switchSession(s.id)
+                                            showHistory = false
+                                        },
+                                        onReopen = { s ->
+                                            viewModel.reopenBill(s.customerNumber, s.id)
+                                            showHistory = false
+                                        },
+                                        onDismiss = { showHistory = false },
+                                    )
+                                }
+
+                                if (showCatalog) {
+                                    CatalogSheet(
+                                        items = catalogItems,
+                                        error = catalogError,
+                                        onClearError = viewModel::clearCatalogError,
+                                        onPreviewRate = viewModel::previewCatalogRate,
+                                        onCreateItem = viewModel::createCatalogItem,
+                                        onChangePrice = viewModel::changeCatalogItemPrice,
+                                        onRename = viewModel::renameCatalogItem,
+                                        onAddAlias = viewModel::addCatalogItemAlias,
+                                        onArchive = viewModel::archiveCatalogItem,
+                                        archivedItems = archivedItems,
+                                        onLoadArchived = viewModel::loadArchivedCatalogItems,
+                                        onRestore = viewModel::restoreCatalogItem,
+                                        onDismiss = { showCatalog = false },
+                                    )
+                                }
+                            }
 
                             if (showDebug) {
                                 var crashText by remember { mutableStateOf(CrashLog.read(this@MainActivity)) }
@@ -195,75 +297,6 @@ class MainActivity : ComponentActivity() {
                                     onPinInQueryChange = viewModel::setPinInQueryFallback,
                                     onClearEvents = viewModel.voice::clearEvents,
                                     onDismiss = { showDebug = false },
-                                )
-                            }
-
-                            editingLine?.let { line ->
-                                EditItemSheet(
-                                    line = line,
-                                    variants = editVariants,
-                                    onSave = { id, qty, price, variantId ->
-                                        viewModel.updateLineItem(id, qty, price, variantId)
-                                        editingLine = null
-                                    },
-                                    onDelete = { id ->
-                                        viewModel.deleteLineItem(id)
-                                        editingLine = null
-                                    },
-                                    onDismiss = { editingLine = null },
-                                )
-                            }
-
-                            val sid = voiceState.session?.sessionId
-                            newItemPrefill?.let { prefill ->
-                                if (sid != null) {
-                                    AddUnknownItemDialog(
-                                        sessionId = sid,
-                                        prefillName = prefill,
-                                        onSubmit = { req ->
-                                            viewModel.registerAndAddItem(req)
-                                            newItemPrefill = null
-                                        },
-                                        onDismiss = { newItemPrefill = null },
-                                    )
-                                }
-                            }
-
-                            if (showHistory) {
-                                RecentBillsSheet(
-                                    sessions = recentBills.sessions,
-                                    hasMore = recentBills.hasMore,
-                                    loading = recentBills.loading,
-                                    error = recentBills.error,
-                                    onSearch = { q -> viewModel.loadRecentBills(q, append = false) },
-                                    onLoadMore = { viewModel.loadRecentBills(recentBills.lastQuery, append = true) },
-                                    onSwitch = { s ->
-                                        viewModel.switchSession(s.id)
-                                        showHistory = false
-                                    },
-                                    onReopen = { s ->
-                                        viewModel.reopenBill(s.customerNumber, s.id)
-                                        showHistory = false
-                                    },
-                                    onDismiss = { showHistory = false },
-                                )
-                            }
-
-                            if (showCatalog) {
-                                CatalogSheet(
-                                    items = catalogItems,
-                                    error = catalogError,
-                                    onClearError = viewModel::clearCatalogError,
-                                    onPreviewRate = viewModel::previewCatalogRate,
-                                    onCreateItem = viewModel::createCatalogItem,
-                                    onChangePrice = viewModel::changeCatalogItemPrice,
-                                    onRename = viewModel::renameCatalogItem,
-                                    onAddAlias = viewModel::addCatalogItemAlias,
-                                    onArchive = viewModel::archiveCatalogItem,
-                                    archivedItems = archivedItems,
-                                    onLoadArchived = viewModel::loadArchivedCatalogItems,
-                                    onRestore = viewModel::restoreCatalogItem,
-                                    onDismiss = { showCatalog = false },
                                 )
                             }
                         }

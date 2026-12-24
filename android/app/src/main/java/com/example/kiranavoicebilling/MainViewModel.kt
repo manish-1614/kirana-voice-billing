@@ -3,6 +3,7 @@ package com.example.kiranavoicebilling
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.kiranavoicebilling.voice.connectionPageFlow
 import com.example.kiranavoicebilling.core.audio.MicInputDevice
 import com.example.kiranavoicebilling.core.data.db.CatalogItemEntity
 import com.example.kiranavoicebilling.core.data.net.ArchivedCatalogItem
@@ -22,6 +23,7 @@ import com.example.kiranavoicebilling.voice.MicPermissionState
 import com.example.kiranavoicebilling.voice.MicPermissionTracker
 import com.example.kiranavoicebilling.voice.NetworkWatcher
 import com.example.kiranavoicebilling.voice.VoiceController
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -68,6 +70,18 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _editVariants = MutableStateFlow<List<CatalogItemEntity>>(emptyList())
     val editVariants: StateFlow<List<CatalogItemEntity>> = _editVariants
+
+    private val foregroundState = MutableStateFlow(false)
+
+    /** True while the connection page must replace the billing screen. */
+    val showConnectionPage: StateFlow<Boolean> =
+        connectionPageFlow(
+            identity = container.settings.settings.map { it.pin to it.serverUrl },
+            connected = voice.state.map { it.connection == Connection.Connected },
+            foreground = foregroundState,
+        ).stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    fun hasNetwork(): Boolean = network.hasNetwork()
 
     private val _recentBills = MutableStateFlow(RecentBillsState())
     val recentBills: StateFlow<RecentBillsState> = _recentBills
@@ -178,6 +192,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun onForeground(micPermissionGranted: Boolean) {
         foreground = true
+        foregroundState.value = true
         micGranted = micPermissionGranted
         micPermissionTracker.onForeground(micPermissionGranted)
         syncMicPermissionFlows()
@@ -196,6 +211,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun onBackground() {
         foreground = false
+        foregroundState.value = false
         micPicker.stop()
         network.stop()
         voice.onAppBackground()

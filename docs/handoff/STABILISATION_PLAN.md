@@ -29,6 +29,8 @@ Not verified by anyone: real Gemini voice, live Supabase, Docker image, Cloud Ru
 
 ## C1. Connection screen (owner request, do first)
 
+**Status 2026-12-24: done (see `PROGRESS.md`). `ConnectionStatusUiTest` was kept: it covers the billing screen during the 5 s grace.**
+
 **Problem.** While the server is unreachable the billing screen is shown with most controls
 disabled. The app retries forever (up to every 15 s) but the screen only says "Reconnecting".
 

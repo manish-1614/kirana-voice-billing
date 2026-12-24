@@ -12,6 +12,9 @@ class NetworkWatcher(context: Context, private val onAvailable: () -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     private var callback: ConnectivityManager.NetworkCallback? = null
 
+    /** False when the phone has no active network at all. */
+    fun hasNetwork(): Boolean = cm.activeNetwork != null
+
     fun start() {
         if (callback != null) return
         val cb = object : ConnectivityManager.NetworkCallback() {

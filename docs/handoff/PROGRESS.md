@@ -450,3 +450,10 @@ Newest entries go first. Each entry lists:
 - `connectedDebugAndroidTest` on the Pixel_10_Pro emulator, same code: successful.
 - Not verified: live Supabase (alias write on rename, archived list, restore), real voice.
 - The new app needs the new server: price preview and archived list are new endpoints.
+
+### 2026-12-24 — C1 connection screen
+- Billing screen appears only after the server answers. Otherwise a connection page with a message, Retry, server address, Change server or PIN, and Diag.
+- A drop shorter than 5 s of foreground time keeps the billing screen.
+- Gates: `gradlew test assembleDebug assembleStaging assembleRelease` successful (251 unit tests, 0 failures); `connectedDebugAndroidTest` on Pixel_10_Pro successful.
+- Emulator check with an offline test server: server off → "Cannot reach the server"; server started → billing opens by itself, marked "No voice"; server stopped → billing for a few seconds, then the connection page.
+- Not checked: a physical phone, the "No internet", wrong-PIN-limit and bad-address pages on a device (screen and unit tests only).

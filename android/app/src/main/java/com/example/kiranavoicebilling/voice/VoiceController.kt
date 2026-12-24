@@ -48,6 +48,8 @@ data class TurnDiagnostics(
 
 data class VoiceUiState(
     val connection: Connection = Connection.Disconnected,
+    /** An attempt has failed since the last answer from the server or the last manual retry. */
+    val serverUnreachable: Boolean = false,
     val geminiConfigured: Boolean = false,
     val session: SessionDto? = null,
     /** listening | processing | ready | idle, from the server's `status_change`. */
@@ -261,7 +263,7 @@ class VoiceController(
     fun connect(baseUrl: String, pin: String, sessionId: String?) {
         hadConnection = false
         initialSessionId = sessionId
-        _state.update { it.copy(connection = Connection.Connecting, failureCode = null, message = null) }
+        _state.update { it.copy(connection = Connection.Connecting, serverUnreachable = false, failureCode = null, message = null) }
         logEvent("connecting $baseUrl")
         link.start {
             SocketConfig(
@@ -281,6 +283,7 @@ class VoiceController(
         _state.update {
             it.copy(
                 connection = Connection.Disconnected,
+                serverUnreachable = false,
                 geminiConfigured = false,
                 session = null,
                 voiceStatus = "idle",
@@ -336,6 +339,7 @@ class VoiceController(
         return when (link.link.value) {
             is LinkState.Backoff, is LinkState.Connecting -> {
                 logEvent("manual reconnect (kick backoff)")
+                _state.update { it.copy(serverUnreachable = false) }
                 link.onNetworkAvailable()
                 true
             }
@@ -438,7 +442,7 @@ class VoiceController(
             is LinkState.Backoff -> {
                 ptt.onSocketClosed()
                 logEvent("ws backoff attempt=${st.attempt} delay=${st.delayMs}ms")
-                _state.update { it.copy(connection = Connection.Reconnecting, voiceStatus = "idle", pendingConfirmation = null, pendingCatalogConfirmation = null) }
+                _state.update { it.copy(connection = Connection.Reconnecting, serverUnreachable = true, voiceStatus = "idle", pendingConfirmation = null, pendingCatalogConfirmation = null) }
             }
             is LinkState.AuthFailed -> {
                 ptt.onSocketClosed()
@@ -470,6 +474,7 @@ class VoiceController(
                 _state.update {
                     it.copy(
                         connection = Connection.Connected,
+                        serverUnreachable = false,
                         geminiConfigured = msg.geminiConfigured,
                         session = msg.session,
                         updateRequired = outdated,
