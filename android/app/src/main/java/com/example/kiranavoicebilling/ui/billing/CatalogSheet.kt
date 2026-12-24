@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -36,10 +37,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.kiranavoicebilling.core.data.db.CatalogItemEntity
+import com.example.kiranavoicebilling.core.data.net.CatalogRatePreview
 import com.example.kiranavoicebilling.core.domain.format.MoneyFormat
+
+/** Server dry run of a price; the callback runs only if the server accepts the input. */
+typealias PreviewRate = (
+    itemId: String?,
+    priceText: String,
+    perQty: String?,
+    unitType: String?,
+    category: String?,
+    onResult: (CatalogRatePreview) -> Unit,
+) -> Unit
+
+private fun CatalogRatePreview.label(): String =
+    "${MoneyFormat.rupees(rate)}/$unit" + (packLabel?.let { " ($it)" } ?: "")
 
 /**
  * Catalogue management sheet (R2.2): search, list with price & unit, add (with pack price),
@@ -51,10 +67,11 @@ fun CatalogSheet(
     items: List<CatalogItemEntity>,
     error: String?,
     onClearError: () -> Unit,
-    onCreateItem: (name: String, priceText: String, perQty: String?, unitType: String, category: String) -> Unit,
-    onChangePrice: (itemId: String, priceText: String, perQty: String?) -> Unit,
-    onRename: (itemId: String, newName: String) -> Unit,
-    onAddAlias: (itemId: String, aliasText: String) -> Unit,
+    onPreviewRate: PreviewRate,
+    onCreateItem: (name: String, priceText: String, perQty: String?, unitType: String, category: String, onDone: () -> Unit) -> Unit,
+    onChangePrice: (itemId: String, priceText: String, perQty: String?, onDone: () -> Unit) -> Unit,
+    onRename: (itemId: String, newName: String, onDone: () -> Unit) -> Unit,
+    onAddAlias: (itemId: String, aliasText: String, onDone: () -> Unit) -> Unit,
     onArchive: (itemId: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -173,30 +190,30 @@ fun CatalogSheet(
 
     if (showAdd) {
         AddCatalogItemDialog(
+            error = error,
+            onPreviewRate = onPreviewRate,
             onSubmit = { name, priceText, perQty, unitType, category ->
-                onCreateItem(name, priceText, perQty, unitType, category)
-                showAdd = false
+                onCreateItem(name, priceText, perQty, unitType, category) { showAdd = false }
             },
-            onDismiss = { showAdd = false },
+            onDismiss = {
+                showAdd = false
+                onClearError()
+            },
         )
     }
 
     editing?.let { item ->
         EditCatalogItemDialog(
             item = item,
-            onChangePrice = { priceText, perQty ->
-                onChangePrice(item.id, priceText, perQty)
+            error = error,
+            onPreviewRate = onPreviewRate,
+            onChangePrice = { priceText, perQty -> onChangePrice(item.id, priceText, perQty) { editing = null } },
+            onRename = { newName -> onRename(item.id, newName) { editing = null } },
+            onAddAlias = { alias -> onAddAlias(item.id, alias) { editing = null } },
+            onDismiss = {
                 editing = null
+                onClearError()
             },
-            onRename = { newName ->
-                onRename(item.id, newName)
-                editing = null
-            },
-            onAddAlias = { alias ->
-                onAddAlias(item.id, alias)
-                editing = null
-            },
-            onDismiss = { editing = null },
         )
     }
 
@@ -222,9 +239,23 @@ fun CatalogSheet(
     }
 }
 
+@Composable
+private fun DialogError(error: String?) {
+    if (!error.isNullOrBlank()) {
+        Text(
+            error,
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("catalog_dialog_error"),
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AddCatalogItemDialog(
+    error: String?,
+    onPreviewRate: PreviewRate,
     onSubmit: (name: String, priceText: String, perQty: String?, unitType: String, category: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -234,6 +265,32 @@ private fun AddCatalogItemDialog(
     var unit by remember { mutableStateOf("kg") }
     var category by remember { mutableStateOf("General") }
     val units = listOf("kg", "litre", "packet", "piece")
+    var preview by remember { mutableStateOf<CatalogRatePreview?>(null) }
+
+    preview?.let { rate ->
+        AlertDialog(
+            onDismissRequest = { preview = null },
+            title = { Text("Save new item?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${name.trim()} at ${rate.label()}")
+                    DialogError(error)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSubmit(name.trim(), price.trim(), perQty.trim().ifBlank { null }, unit, category.trim().ifBlank { "General" })
+                    },
+                    modifier = Modifier.testTag("catalog_new_confirm"),
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { preview = null }) { Text("Back") }
+            },
+        )
+        return
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -255,6 +312,7 @@ private fun AddCatalogItemDialog(
                     onValueChange = { price = it },
                     label = { Text("Price (₹)") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth().testTag("catalog_new_price"),
                 )
                 OutlinedTextField(
@@ -283,14 +341,19 @@ private fun AddCatalogItemDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                DialogError(error)
             }
         },
         confirmButton = {
             Button(
                 enabled = name.isNotBlank() && price.isNotBlank(),
-                onClick = { onSubmit(name.trim(), price.trim(), perQty.trim().ifBlank { null }, unit, category.trim().ifBlank { "General" }) },
+                onClick = {
+                    onPreviewRate(null, price.trim(), perQty.trim().ifBlank { null }, unit, category.trim().ifBlank { "General" }) {
+                        preview = it
+                    }
+                },
                 modifier = Modifier.testTag("catalog_new_save"),
-            ) { Text("Save") }
+            ) { Text("Review") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
@@ -301,6 +364,8 @@ private fun AddCatalogItemDialog(
 @Composable
 private fun EditCatalogItemDialog(
     item: CatalogItemEntity,
+    error: String?,
+    onPreviewRate: PreviewRate,
     onChangePrice: (priceText: String, perQty: String?) -> Unit,
     onRename: (newName: String) -> Unit,
     onAddAlias: (aliasText: String) -> Unit,
@@ -310,27 +375,26 @@ private fun EditCatalogItemDialog(
     var perQty by remember { mutableStateOf("") }
     var name by remember { mutableStateOf(item.canonicalName) }
     var alias by remember { mutableStateOf("") }
-    var confirmPrice by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf<CatalogRatePreview?>(null) }
 
-    if (confirmPrice) {
-        val packNote = if (perQty.isNotBlank()) " per ${perQty.trim()}" else "/${item.unitType}"
+    preview?.let { rate ->
         AlertDialog(
-            onDismissRequest = { confirmPrice = false },
+            onDismissRequest = { preview = null },
             title = { Text("Confirm price change") },
             text = {
-                Text("Change ${item.canonicalName} from ${MoneyFormat.rupees(item.currentPrice)}/${item.unitType} to ₹${price.trim()}$packNote?")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Change ${item.canonicalName} from ${MoneyFormat.rupees(item.currentPrice)}/${item.unitType} to ${rate.label()}?")
+                    DialogError(error)
+                }
             },
             confirmButton = {
                 Button(
-                    onClick = {
-                        confirmPrice = false
-                        onChangePrice(price.trim(), perQty.trim().ifBlank { null })
-                    },
+                    onClick = { onChangePrice(price.trim(), perQty.trim().ifBlank { null }) },
                     modifier = Modifier.testTag("catalog_price_confirm"),
                 ) { Text("Confirm") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmPrice = false }) { Text("Back") }
+                TextButton(onClick = { preview = null }) { Text("Back") }
             },
         )
         return
@@ -350,6 +414,7 @@ private fun EditCatalogItemDialog(
                     onValueChange = { price = it },
                     label = { Text("New price (₹)") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth().testTag("catalog_edit_price"),
                 )
                 OutlinedTextField(
@@ -361,7 +426,9 @@ private fun EditCatalogItemDialog(
                 )
                 Button(
                     enabled = price.isNotBlank(),
-                    onClick = { confirmPrice = true },
+                    onClick = {
+                        onPreviewRate(item.id, price.trim(), perQty.trim().ifBlank { null }, null, null) { preview = it }
+                    },
                     modifier = Modifier.fillMaxWidth().testTag("catalog_edit_price_button"),
                 ) { Text("Review & change price") }
 
@@ -391,6 +458,7 @@ private fun EditCatalogItemDialog(
                     onClick = { onAddAlias(alias.trim()) },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Add alias") }
+                DialogError(error)
             }
         },
         confirmButton = {},

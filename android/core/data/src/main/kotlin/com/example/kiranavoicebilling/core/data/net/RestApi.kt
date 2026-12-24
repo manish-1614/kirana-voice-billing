@@ -8,6 +8,7 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -107,6 +108,17 @@ data class RegisterAndAddRequest(
     val spokenQuantityLabel: String? = null,
     val category: String? = null,
 )
+
+/** The rate a catalogue write would save, as computed by the server. */
+@Serializable
+data class CatalogRatePreview(
+    val rate: Double,
+    val unit: String,
+    @SerialName("pack_label") val packLabel: String? = null,
+)
+
+@Serializable
+private data class CatalogRatePreviewResponse(val preview: CatalogRatePreview)
 
 /**
  * REST client for `/api/...` (docs/protocol.md section 4). Every call sends the shop PIN in
@@ -264,6 +276,30 @@ class RestApi(
         execute(baseBuilder(url).post(json.toString().toRequestBody(JSON_MEDIA)).build())
     }
 
+    /** `POST /api/catalog/items/preview` — dry run; writes nothing. Pass [itemId] for a price change. */
+    suspend fun previewCatalogRate(
+        itemId: String? = null,
+        priceText: String,
+        perQuantityText: String? = null,
+        unitType: String? = null,
+        category: String? = null,
+    ): CatalogRatePreview {
+        val url = baseUrl.toHttpUrl().newBuilder().encodedPath("/api/catalog/items/preview").build()
+        val json = buildJsonObject {
+            if (itemId != null) put("itemId", itemId)
+            put("priceText", priceText)
+            if (!perQuantityText.isNullOrBlank()) put("perQuantityText", perQuantityText)
+            if (unitType != null) put("unitType", unitType)
+            if (category != null) put("category", category)
+        }
+        val body = execute(baseBuilder(url).post(json.toString().toRequestBody(JSON_MEDIA)).build()).body
+        return try {
+            Json { ignoreUnknownKeys = true }.decodeFromString<CatalogRatePreviewResponse>(body).preview
+        } catch (e: Exception) {
+            throw ApiException(null, "Unreadable price preview: ${e.message}", e)
+        }
+    }
+
     /** `POST /api/catalog/items` — create a new catalogue item (R2.1/R2.2). */
     suspend fun createCatalogItem(
         name: String,
@@ -377,7 +413,10 @@ class RestApi(
         }
 
     private fun errorMessage(code: Int, body: String): String {
-        val fromJson = Regex("\"error\"\\s*:\\s*\"([^\"]*)\"").find(body)?.groupValues?.get(1)
+        // Parsed, not pattern-matched: server messages quote what was typed, e.g. Price \"25 ka 250g\".
+        val fromJson = runCatching {
+            (Json.parseToJsonElement(body).jsonObject["error"] as? JsonPrimitive)?.contentOrNull
+        }.getOrNull()
         return fromJson ?: "HTTP $code"
     }
 

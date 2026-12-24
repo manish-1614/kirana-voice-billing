@@ -94,6 +94,24 @@ class RestApiTest {
     }
 
     @Test
+    fun previewReturnsTheRateAndErrorsKeepQuotedText() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"preview":{"rate":100,"unit":"kg","pack_label":"Rs 25 per 250g"}}"""))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"Price \"25 ka 250g\" should be only the amount."}"""))
+
+        val preview = api().previewCatalogRate(priceText = "25", perQuantityText = "250g", unitType = "kg")
+        assertEquals(100.0, preview.rate, 0.0)
+        assertEquals("Rs 25 per 250g", preview.packLabel)
+        assertEquals("/api/catalog/items/preview", server.takeRequest().path)
+
+        try {
+            api().previewCatalogRate(priceText = "25 ka 250g", unitType = "kg")
+            fail("expected ApiException")
+        } catch (e: ApiException) {
+            assertEquals("Price \"25 ka 250g\" should be only the amount.", e.message)
+        }
+    }
+
+    @Test
     fun catalogAdminEndpointsSendExpectedPayloads() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"item":{"id":"i1"}}"""))
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"item":{"id":"i1"}}"""))

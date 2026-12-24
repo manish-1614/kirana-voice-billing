@@ -151,7 +151,21 @@ async function runTests() {
   );
   assert.equal(legacyRes.status, 400);
 
-  console.log('✅ All 9 catalog-admin tests passed');
+  // 10. Preview returns the rate that would be saved and writes nothing
+  const { POST: PREVIEW } = await import('../app/api/catalog/items/preview/route');
+  const historyNow = IN_MEMORY_PRICE_HISTORY.length;
+  const itemsNow = getAllCatalogItems().length;
+  const pre = await PREVIEW(makeReq('POST', { priceText: '25', perQuantityText: '250g', unitType: 'kg' }));
+  assert.equal(pre.status, 200);
+  assert.deepEqual((await pre.json()).preview, { rate: 100, unit: 'kg', pack_label: '₹25 per 250g' });
+  const preBad = await PREVIEW(makeReq('POST', { priceText: '25 ka 250g', unitType: 'kg' }));
+  assert.equal(preBad.status, 400);
+  const preItem = await PREVIEW(makeReq('POST', { itemId, priceText: '30', perQuantityText: 'paav' }));
+  assert.equal((await preItem.json()).preview.rate, 120);
+  assert.equal(IN_MEMORY_PRICE_HISTORY.length, historyNow);
+  assert.equal(getAllCatalogItems().length, itemsNow);
+
+  console.log('✅ All 10 catalog-admin tests passed');
 }
 
 runTests().catch((err) => {

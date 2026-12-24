@@ -43,6 +43,50 @@ function isMissingRpc(error: any): boolean {
   return error.code === 'PGRST202' || (typeof error.message === 'string' && error.message.includes('schema cache'));
 }
 
+/**
+ * Dry run: the rate a create or price change would save. Writes nothing, so the
+ * operator can see e.g. "₹100/kg (₹25 per 250g)" before confirming.
+ */
+export async function previewCatalogRate(
+  params: {
+    itemId?: string;
+    priceText: string | number;
+    perQuantityText?: string;
+    unitType?: string;
+    category?: string;
+  },
+  supabaseClient?: any
+): Promise<CatalogAdminResult> {
+  let unitType = params.unitType;
+  let category = params.category;
+
+  if (params.itemId) {
+    const supabase = supabaseClient !== undefined ? supabaseClient : getServerSupabase();
+    const item = supabase
+      ? (await supabase.from('items').select('unit_type, category').eq('id', params.itemId).maybeSingle()).data
+      : getAllCatalogItems().find((i) => i.id === params.itemId);
+    if (!item) return { ok: false, status: 404, error: 'Item not found.' };
+    if (String(item.unit_type || '').toLowerCase() === 'g') {
+      return { ok: false, status: 400, error: "This item uses legacy unit 'g'. Convert it to 'kg' first." };
+    }
+    unitType = item.unit_type;
+    category = item.category;
+  }
+
+  const res = resolveCatalogRate({
+    priceText: params.priceText,
+    perQuantityText: params.perQuantityText,
+    unitType,
+    category,
+  });
+  if (!res.ok) return { ok: false, status: 400, error: res.error };
+  return {
+    ok: true,
+    status: 200,
+    data: { rate: res.rate, unit: res.unit, ...(res.packLabel ? { pack_label: res.packLabel } : {}) },
+  };
+}
+
 export async function createCatalogItem(
   params: {
     name: string;

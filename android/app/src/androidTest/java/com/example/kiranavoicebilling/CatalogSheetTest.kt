@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.example.kiranavoicebilling.core.data.db.CatalogItemEntity
+import com.example.kiranavoicebilling.core.data.net.CatalogRatePreview
 import com.example.kiranavoicebilling.ui.billing.CatalogSheet
 import com.example.kiranavoicebilling.ui.theme.KiranaVoiceBillingTheme
 import org.junit.Assert.assertEquals
@@ -34,10 +35,14 @@ class CatalogSheetTest {
                     items = sampleItems,
                     error = null,
                     onClearError = {},
-                    onCreateItem = { _, _, _, _, _ -> },
-                    onChangePrice = { id, price, per -> priceChange = Triple(id, price, per) },
-                    onRename = { _, _ -> },
-                    onAddAlias = { _, _ -> },
+                    onPreviewRate = { _, _, _, _, _, onResult -> onResult(CatalogRatePreview(30.0, "packet")) },
+                    onCreateItem = { _, _, _, _, _, _ -> },
+                    onChangePrice = { id, price, per, onDone ->
+                        priceChange = Triple(id, price, per)
+                        onDone()
+                    },
+                    onRename = { _, _, _ -> },
+                    onAddAlias = { _, _, _ -> },
                     onArchive = { archived = it },
                     onDismiss = {},
                 )
@@ -51,6 +56,7 @@ class CatalogSheetTest {
         rule.onNodeWithTag("catalog_edit_item-2").performClick()
         rule.onNodeWithTag("catalog_edit_price_button").performClick()
         assertNull("Price must not be submitted before confirmation", priceChange)
+        rule.onNodeWithText("/packet?", substring = true).assertIsDisplayed()
         rule.onNodeWithTag("catalog_price_confirm").performClick()
         assertEquals("item-2", priceChange?.first)
 

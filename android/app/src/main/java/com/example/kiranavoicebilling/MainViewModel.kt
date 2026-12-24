@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.kiranavoicebilling.core.audio.MicInputDevice
 import com.example.kiranavoicebilling.core.data.db.CatalogItemEntity
+import com.example.kiranavoicebilling.core.data.net.CatalogRatePreview
 import com.example.kiranavoicebilling.core.data.net.ApiException
 import com.example.kiranavoicebilling.core.data.net.RegisterAndAddRequest
 import com.example.kiranavoicebilling.core.data.net.RestApi
@@ -423,41 +424,61 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /** Asks the server what would be saved; [onResult] is not called if it refuses (see [catalogError]). */
+    fun previewCatalogRate(
+        itemId: String?,
+        priceText: String,
+        perQuantityText: String?,
+        unitType: String?,
+        category: String?,
+        onResult: (CatalogRatePreview) -> Unit,
+    ) {
+        launchApi(onError = { _catalogError.value = it }) { api ->
+            _catalogError.value = null
+            onResult(api.previewCatalogRate(itemId, priceText, perQuantityText, unitType, category))
+        }
+    }
+
     fun createCatalogItem(
         name: String,
         priceText: String,
         perQuantityText: String?,
         unitType: String,
         category: String,
+        onDone: () -> Unit,
     ) {
         launchApi(onError = { _catalogError.value = it }) { api ->
             _catalogError.value = null
             api.createCatalogItem(name, priceText, perQuantityText, unitType, category)
+            onDone()
             container.catalogRepo.refresh(api, force = true)
         }
     }
 
-    fun changeCatalogItemPrice(itemId: String, priceText: String, perQuantityText: String?) {
+    fun changeCatalogItemPrice(itemId: String, priceText: String, perQuantityText: String?, onDone: () -> Unit) {
         launchApi(onError = { _catalogError.value = it }) { api ->
             _catalogError.value = null
             api.changeCatalogItemPrice(itemId, priceText, perQuantityText, voice.state.value.session?.sessionId)
+            onDone()
             container.catalogRepo.refresh(api, force = true)
             voice.state.value.session?.sessionId?.let { refreshLines(it) }
         }
     }
 
-    fun renameCatalogItem(itemId: String, newName: String) {
+    fun renameCatalogItem(itemId: String, newName: String, onDone: () -> Unit) {
         launchApi(onError = { _catalogError.value = it }) { api ->
             _catalogError.value = null
             api.renameCatalogItem(itemId, newName)
+            onDone()
             container.catalogRepo.refresh(api, force = true)
         }
     }
 
-    fun addCatalogItemAlias(itemId: String, aliasText: String) {
+    fun addCatalogItemAlias(itemId: String, aliasText: String, onDone: () -> Unit) {
         launchApi(onError = { _catalogError.value = it }) { api ->
             _catalogError.value = null
             api.addCatalogItemAlias(itemId, aliasText)
+            onDone()
             container.catalogRepo.refresh(api, force = true)
         }
     }

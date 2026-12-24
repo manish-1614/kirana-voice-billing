@@ -253,6 +253,7 @@ class MainActivity : ComponentActivity() {
                                     items = catalogItems,
                                     error = catalogError,
                                     onClearError = viewModel::clearCatalogError,
+                                    onPreviewRate = viewModel::previewCatalogRate,
                                     onCreateItem = viewModel::createCatalogItem,
                                     onChangePrice = viewModel::changeCatalogItemPrice,
                                     onRename = viewModel::renameCatalogItem,
