@@ -4,39 +4,72 @@ This checklist documents the deployment and operational lifecycle for **Kirana V
 
 ---
 
-## 1. Pre-Deployment Configuration & Secret Manager
+## 1. First-time setup (once per Google Cloud project)
 
-Store all sensitive production credentials in **Google Secret Manager**. Never hardcode credentials into environment variables or build artifacts.
+You need a project with billing enabled and the `gcloud` CLI installed. Run these in PowerShell and replace `YOUR_GCP_PROJECT`.
 
-### Required Secrets in Secret Manager:
-| Secret Name | Description |
+```powershell
+gcloud auth login
+```
+
+```powershell
+gcloud config set project YOUR_GCP_PROJECT
+```
+
+```powershell
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
+```
+
+```powershell
+gcloud artifacts repositories create kirana --repository-format=docker --location=asia-south1
+```
+
+### Secrets
+
+Create these four in the Cloud Console (**Security → Secret Manager → Create secret**) and paste each value there. Do not pipe values from PowerShell: it adds a line break to the secret.
+
+| Secret Name | Value |
 | :--- | :--- |
-| `SHOP_PIN` | **Must be at least 6 digits (R4.4) and NOT `1234`**. Production refuses to start otherwise. |
-| `GEMINI_API_KEY` | Server-side API key for Google Gemini Live Audio bridge. |
-| `SUPABASE_URL` | Authoritative PostgreSQL Supabase project endpoint. |
-| `SUPABASE_SERVICE_ROLE_KEY` | Backend service key for atomic transactions and RPC execution. |
-| `NEXT_PUBLIC_SUPABASE_URL` | Public reference URL for Supabase client initialization. |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Anonymous public key. |
+| `SHOP_PIN` | At least 6 digits and not `1234`. Production refuses to start otherwise. |
+| `GEMINI_API_KEY` | Gemini API key |
+| `SUPABASE_URL` | Supabase project URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key |
 
-> [!CAUTION]
-> In production mode (`NODE_ENV=production`), `server.ts` validates configuration at startup and will **fail fast (exit code 1)** if `SHOP_PIN` is missing or set to `1234`, or if any required service key is missing.
+### Permissions
+
+Cloud Run reads the secrets, and new projects also run builds, as the Compute Engine default service account. Find the project number:
+
+```powershell
+gcloud projects describe YOUR_GCP_PROJECT --format="value(projectNumber)"
+```
+
+Grant both roles, replacing `PROJECT_NUMBER`:
+
+```powershell
+gcloud projects add-iam-policy-binding YOUR_GCP_PROJECT --member="serviceAccount:PROJECT_NUMBER-compute@developer.gserviceaccount.com" --role="roles/secretmanager.secretAccessor"
+```
+
+```powershell
+gcloud projects add-iam-policy-binding YOUR_GCP_PROJECT --member="serviceAccount:PROJECT_NUMBER-compute@developer.gserviceaccount.com" --role="roles/cloudbuild.builds.builder"
+```
 
 ---
 
-## 2. Container Build & Packaging
+## 2. Build and deploy
 
-Build the container image using the hardened multi-stage Dockerfile (`node:22-alpine` + pinned Corepack `pnpm@11.8.0`):
+`scripts/deploy.ps1` builds the image with Cloud Build and deploys the service `kirana-server`. See the commands first:
 
 ```powershell
-# Recommended helper (supports -DryRun and -RollbackRevision):
 .\scripts\deploy.ps1 -ProjectId YOUR_GCP_PROJECT -DryRun
 ```
 
-Verify that `.dockerignore` excludes:
-- `.env*` files
-- `supabase/` migrations and seed data
-- Local tests and scripts
-- `.git` and documentation directories
+Then deploy:
+
+```powershell
+.\scripts\deploy.ps1 -ProjectId YOUR_GCP_PROJECT
+```
+
+`.gcloudignore` controls what is uploaded to Cloud Build and `.dockerignore` what enters the image. Both leave out `.env*` files, the Android project, migrations, scripts and docs.
 
 ---
 
@@ -44,22 +77,9 @@ Verify that `.dockerignore` excludes:
 
 Cloud Run must be configured with **single-instance concurrency** to preserve counter state consistency and eliminate split-brain billing.
 
-### Recommended Deployment Flags (R5 / Q5.2):
-```bash
-gcloud run deploy kirana-server \
-  --image asia-south1-docker.pkg.dev/YOUR_GCP_PROJECT/kirana/kirana-server:TAG \
-  --region asia-south1 \
-  --platform managed \
-  --allow-unauthenticated \
-  --min-instances=0 \
-  --max-instances=1 \
-  --concurrency=80 \
-  --memory=512Mi \
-  --cpu=1 \
-  --timeout=3600 \
-  --set-env-vars="NODE_ENV=production" \
-  --set-secrets="SHOP_PIN=SHOP_PIN:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest,SUPABASE_URL=SUPABASE_URL:latest,SUPABASE_SERVICE_ROLE_KEY=SUPABASE_SERVICE_ROLE_KEY:latest,NEXT_PUBLIC_SUPABASE_URL=NEXT_PUBLIC_SUPABASE_URL:latest"
-```
+### Deployment flags
+
+`scripts/deploy.ps1` sets `--max-instances=1`, `--min-instances=0`, `--concurrency=80`, `--memory=512Mi`, `--cpu=1`, `--timeout=3600`, `--allow-unauthenticated`, `NODE_ENV=production` and the four secrets above.
 > Keep `--min-instances=0` for low cost (request-based billing) or set `1` during shop hours if cold-start delay is unwanted. Always keep `--max-instances=1`.
 
 ### Key Architectural Constraints:
@@ -68,7 +88,7 @@ gcloud run deploy kirana-server \
 3. **Region Selection**: Recommended `asia-south1` (Mumbai) or nearest low-latency region to Ranchi for minimal packet round-trip latency.
 4. **Health Probe**:
    - HTTP Path: `/api/health`
-   - Port: `3000` (or `$PORT`)
+   - Port: `$PORT` (`8080` on Cloud Run)
    - The health endpoint is publicly accessible without PIN authentication and returns `{ status: 'healthy', uptime: <seconds>, timestamp: <iso> }`.
 
 ---
@@ -77,13 +97,13 @@ gcloud run deploy kirana-server \
 
 Before promoting traffic to the new revision, verify that all ordered SQL migrations have been executed in sequence on the production Supabase database:
 
-1. `01_initial_schema.sql` — Baseline sessions & items
-2. `02_add_variant_groups.sql` — Variant grouping
-3. `03_security_hardening.sql` — Database functions & RLS
-4. `04_search_performance.sql` — Trigram and phonetic indexes
-5. `05_prevent_duplicate_aliases.sql` — Alias integrity
-6. `06_catalog_price_history.sql` — Price tracking
-7. `07_atomic_price_update.sql` — Atomic repricing RPC
+1. `01_init.sql` — Baseline sessions & items
+2. `02_item_variants.sql` — Variant grouping
+3. `03_data_integrity_and_security.sql` — Access control, daily tokens, atomic price updates
+4. `04_security_hardening.sql` — Security hardening & privilege isolation
+5. `05_data_integrity_and_tokens.sql` — Integrity constraints & token allocator
+6. `06_atomic_price_update_and_repricing.sql` — Atomic price update & open-bill repricing
+7. `07_register_catalog_item.sql` — Register catalog item RPC
 8. `08_release_bill_lifecycle_catalog.sql` — Finalized bill immutability, customer name search, loose-weight ceiling, and `register_catalog_item_and_add_line` RPC
 9. `09_merge_catalog_items.sql` — Safe duplicate SKU merge and alias redirection RPC
 10. `10_security_fixes.sql` — Revoke public/anon execute on `register_catalog_item_and_add_line`; filter `is_active` in `resolve_item_by_alias`
@@ -115,8 +135,8 @@ Execute these checks on the live URL from a mobile device (Android Chrome):
 ## 6. Rollback Guidance
 
 If an unforeseen defect is detected in production:
-1. Revert Cloud Run traffic immediately to the previous stable revision:
-   ```bash
-   gcloud run services update-traffic kirana-voice-billing --to-revisions=PREVIOUS_REVISION=100
+1. Send traffic back to the previous revision:
+   ```powershell
+   .\scripts\deploy.ps1 -ProjectId YOUR_GCP_PROJECT -RollbackRevision PREVIOUS_REVISION
    ```
-2. Migrations `08` and `09` are strictly additive and backward-compatible with previous application code. No database rollback is required.
+2. No database rollback is planned. Migrations `10` to `13` only change functions, defaults and access policies.

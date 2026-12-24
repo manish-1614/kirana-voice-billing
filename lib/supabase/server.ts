@@ -7,8 +7,13 @@
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
+/** Same two names, in the same order, that server.ts accepts at startup. */
+function serverSupabaseUrl(): string {
+  return process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || '';
+}
+
 export function isServerSupabaseConfigured(): boolean {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+  const supabaseUrl = serverSupabaseUrl();
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
   return Boolean(
     supabaseUrl &&
@@ -25,7 +30,7 @@ export function getServerSupabase(): SupabaseClient | null {
     return null;
   }
   if (!serverClientInstance) {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+    const supabaseUrl = serverSupabaseUrl();
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
     serverClientInstance = createClient(supabaseUrl, serviceRoleKey, {
       auth: {

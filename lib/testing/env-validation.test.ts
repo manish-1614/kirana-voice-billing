@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { NextRequest } from 'next/server';
 import { validateEnvironment } from '../../server';
 import { GET } from '../../app/api/health/details/route';
+import { isServerSupabaseConfigured } from '../supabase/server';
 
 async function runTests() {
   const saved = {
@@ -69,7 +70,12 @@ async function runTests() {
     assert.equal(body.db.status, 'unconfigured');
     assert.equal('GEMINI_API_KEY' in body, false);
 
-    console.log('✅ All 6 env-validation & detailed-health tests passed');
+    // 7. SUPABASE_URL alone is enough for the server client, as it is for startup
+    process.env.SUPABASE_URL = 'https://valid-project.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'valid-service-role-key';
+    assert.equal(isServerSupabaseConfigured(), true);
+
+    console.log('✅ All 7 env-validation & detailed-health tests passed');
   } finally {
     for (const [k, v] of Object.entries(saved)) {
       if (v === undefined) delete process.env[k];

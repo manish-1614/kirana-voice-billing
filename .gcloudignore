@@ -1,0 +1,15 @@
+# What `gcloud builds submit` must not upload. Secrets and local output stay here.
+.git/
+node_modules/
+.next/
+.next-dev/
+.env*
+*.tsbuildinfo
+*.log
+.gemini/
+graphify-out/
+android/
+contracts/
+docs/
+scripts/
+supabase/
