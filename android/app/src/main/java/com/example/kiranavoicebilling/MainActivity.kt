@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.kiranavoicebilling.core.domain.model.BillLine
+import com.example.kiranavoicebilling.diag.CrashLog
 import com.example.kiranavoicebilling.ui.BillingScreen
 import com.example.kiranavoicebilling.ui.DebugSheet
 import com.example.kiranavoicebilling.ui.PinScreen
@@ -174,12 +175,18 @@ class MainActivity : ComponentActivity() {
                             )
 
                             if (showDebug) {
+                                var crashText by remember { mutableStateOf(CrashLog.read(this@MainActivity)) }
                                 DebugSheet(
                                     diagnostics = voiceState.diagnostics,
                                     events = events,
                                     micLevel = { viewModel.voice.micLevel },
                                     settings = current,
                                     serverUrl = current.serverUrl ?: BuildConfig.BASE_URL,
+                                    crashLogText = crashText,
+                                    onClearCrashLog = {
+                                        CrashLog.clear(this@MainActivity)
+                                        crashText = null
+                                    },
                                     onSignOut = viewModel::signOut,
                                     onAudioSourceChange = viewModel::setAudioSourceMode,
                                     onWarmMicChange = viewModel::setWarmMicMode,

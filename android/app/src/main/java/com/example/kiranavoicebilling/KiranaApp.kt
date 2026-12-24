@@ -7,6 +7,7 @@ import com.example.kiranavoicebilling.core.data.net.ProtocolInfo
 import com.example.kiranavoicebilling.core.data.prefs.SettingsStore
 import com.example.kiranavoicebilling.core.data.repo.BillRepository
 import com.example.kiranavoicebilling.core.data.repo.CatalogRepository
+import com.example.kiranavoicebilling.diag.CrashLog
 import com.example.kiranavoicebilling.voice.AndroidFeedback
 import com.example.kiranavoicebilling.voice.Feedback
 import okhttp3.OkHttpClient
@@ -34,6 +35,7 @@ class KiranaApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
         container = AppContainer(this)
     }
 }

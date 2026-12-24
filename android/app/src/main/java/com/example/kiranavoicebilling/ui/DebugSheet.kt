@@ -55,6 +55,8 @@ fun DebugSheet(
     micLevel: () -> Float,
     settings: Settings,
     serverUrl: String = "",
+    crashLogText: String? = null,
+    onClearCrashLog: () -> Unit = {},
     onSignOut: () -> Unit = {},
     onAudioSourceChange: (AudioSourceMode) -> Unit,
     onWarmMicChange: (WarmMicMode) -> Unit,
@@ -177,6 +179,30 @@ fun DebugSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+
+            HorizontalDivider()
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Last crash log", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                if (!crashLogText.isNullOrBlank()) {
+                    TextButton(onClick = onClearCrashLog) { Text("Clear") }
+                }
+            }
+            if (crashLogText.isNullOrBlank()) {
+                Text("No crash recorded.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Text(
+                    crashLogText,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
             Spacer(Modifier.height(4.dp))
         }
