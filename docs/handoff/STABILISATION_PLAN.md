@@ -29,6 +29,8 @@ Not verified by anyone: real Gemini voice, live Supabase, Docker image, Cloud Ru
 
 ## S1. Wrong prices and data safety (before any real use)
 
+**Status 2026-12-24: S1.1–S1.5 implemented (see `PROGRESS.md`). Migration 13 still needs applying.**
+
 | ID | Severity | Problem | Fix | Done when |
 |---|---|---|---|---|
 | S1.1 | High | Typing `25 ka 250g` in the price box saves **₹25/kg**, not ₹100/kg (reproduced). `30 rupaye paav` saves ₹30/kg. | In `lib/billing/catalog-rate.ts`, accept only an amount in the price (optional ₹, Rs, rupaye). Reject anything with a quantity in it and say to use "Per quantity". Reject money words in "Per quantity". | Tests for both phrases, by screen and by voice tool, save nothing |
@@ -47,6 +49,8 @@ Not verified by anyone: real Gemini voice, live Supabase, Docker image, Cloud Ru
 | S2.4 | Build the Docker image locally and shrink it from 807 MB (production dependencies only; keep `tsx`, which `start` needs). **[H]** start Docker Desktop first | image runs, health check passes |
 
 ## S3. Left over from R1–R6
+
+**Status 2026-12-24: S3.1 and S3.2 were completed by Antigravity (`38a4968`); only S3.3 remains.**
 
 | ID | Task | Note |
 |---|---|---|

@@ -436,3 +436,17 @@ Newest entries go first. Each entry lists:
 - Ran: `pnpm test:all` → all 19 suites passed
 - Next: P0.3
 -->
+
+### 2026-12-24 — Stabilisation plan S1 (wrong prices and data safety)
+| ID | Status | Commit |
+|---|---|---|
+| S1.1 pack size in the price box is refused | done | `14adfb4` |
+| S1.2 migration 13 locks `merge_catalog_items` | written, **not applied** ([H]) | `ea1a3ab` |
+| S1.3 renamed items findable by the new name | done | `1daaa0c` |
+| S1.4 rate preview before saving; dialogs stay open on errors | done | `57a4468` |
+| S1.5 archived items never resolve; restore added | done | `04aa036` |
+
+- Gates on a clean copy of `04aa036`: `pnpm test:all` 0, `pnpm build` 0, `gradlew test assembleDebug assembleStaging assembleRelease` successful (246 tests, 0 failures).
+- `connectedDebugAndroidTest` on the Pixel_10_Pro emulator, same code: successful.
+- Not verified: live Supabase (alias write on rename, archived list, restore), real voice.
+- The new app needs the new server: price preview and archived list are new endpoints.
