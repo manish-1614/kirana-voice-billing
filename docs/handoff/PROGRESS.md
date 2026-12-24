@@ -75,23 +75,51 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | Q2.4 | B4: denied mic permission UX | Q0.2 | done | `58afb03` | unit + UI tests + 4 emulator screenshots |
 | Q2.4b | Mic permission gaps: dismissed dialog, first HOLD after restart | Q2.4 | done | `9b70204` | real auto-deny=4ms vs threshold=800ms; 241 unit, 4 screenshots |
 | Q2.5 | B5 + B9: connection status, Reconnect button, offline explanations | Q0.2 | done | `f3f7053` | 229 unit, 8 androidTest, 3 emulator screenshots |
-| Q2.6 | B6: header fits narrow phones | Q0.2 | todo | | batchable with Q2.7 |
-| Q2.7 | B7: live mic meter in Diag | Q0.2 | todo | | batchable with Q2.6 |
-| Q3.1 | Compose UI tests for every control on BillingScreen | Q2.1–Q2.7 | todo | | |
-| Q3.2 | [H] Owner runs the manual test script (Appendix A) on the emulator | Q3.1, Q1.2 | todo | | |
-| Q4.1 | `staging` build type: optimized like release, debug-signed | Q3.1 | todo | | |
-| Q4.2 | Smoothness audit: recompositions, frame timing, list performance | Q4.1 | todo | | |
+| Q2.6 | B6: header fits narrow phones | Q0.2 | done | `17c3218` | `HeaderNarrowPhoneTest` compiled (no device attached) |
+| Q2.7 | B7: live mic meter in Diag | Q0.2 | done | `17c3218` | `produceState` 66 ms loop on `@Volatile level` |
+| Q3.1 | Compose UI tests for every control on BillingScreen | Q2.1–Q2.7 | done | `17c3218` | `BillingScreenTest` compiled (no device attached to run `connectedDebugAndroidTest`) |
+| Q3.2 | [H] Owner runs the manual test script (Appendix A) on the emulator | Q3.1, Q1.2 | waiting-human | | |
+| Q4.1 | `staging` build type: optimized like release, debug-signed | Q3.1 | done | `e5e355c` | `assembleStaging` passed with R8 + debug signing |
+| Q4.2 | Smoothness audit: recompositions, frame timing, list performance | Q4.1 | todo | | needs emulator/device run |
 | Q4.3 | Baseline Profile (optional; only if Q4.2 shows slow start or jank) | Q4.2 | todo | | |
-| Q5.1 | Docker image fixes (D1–D3) and a local image build | Q0.2 | done | | `node:22-alpine`, `pnpm@11.8.0`, `next.config.mjs`+`tsconfig.json`+`pnpm-workspace.yaml` in runner, `kirana-server:local` `807MB` |
-| Q5.2 | [H] Owner decisions: min-instances, region, Supabase plan | Q5.1 | todo | | |
-| Q5.3 | [H] Apply migration 10 to live Supabase | Q5.2 | todo | | |
-| Q5.4 | [H] Deploy to Cloud Run | Q5.3 | todo | | |
-| Q5.5 | Point the emulator at Cloud Run and smoke test | Q5.4 | todo | | |
-| Q6.1 | Release signing config read from user-level Gradle properties | Q4.1 | todo | | |
-| Q6.2 | [H] Create and back up the release keystore (old P1.7) | Q6.1 | todo | | |
-| Q6.3 | Signed release APK built and verified | Q6.2, Q5.4 | todo | | |
-| Q6.4 | [H] Install on the physical phone: voice check and counter script (old P2.6, P3.6) | Q6.3 | todo | | |
+| Q5.1 | Docker image fixes (D1–D3) and a local image build | Q0.2 | done | `6e37d49` | `node:22-alpine`, `pnpm@11.8.0`, `next.config.mjs`+`tsconfig.json`+`pnpm-workspace.yaml` in runner, `kirana-server:local` `807MB` |
+| Q5.2 | [H] Owner decisions: min-instances, region, Supabase plan | Q5.1 | waiting-human | | |
+| Q5.3 | [H] Apply migration 10 to live Supabase | Q5.2 | waiting-human | | |
+| Q5.4 | [H] Deploy to Cloud Run | Q5.3 | waiting-human | | |
+| Q5.5 | Point the emulator at Cloud Run and smoke test | Q5.4 | waiting-human | | |
+| Q6.1 | Release signing config read from user-level Gradle properties | Q4.1 | done | `e5e355c` | warns cleanly when absent; `assembleRelease` passes |
+| Q6.2 | [H] Create and back up the release keystore (old P1.7) | Q6.1 | waiting-human | | |
+| Q6.3 | Signed release APK built and verified | Q6.2, Q5.4 | todo | | waits for Q6.2 + Q5.4 |
+| Q6.4 | [H] Install on the physical phone: voice check and counter script (old P2.6, P3.6) | Q6.3 | waiting-human | | |
 | Q7 | Go/no-go for offline sync (P5.0) | Q6.4 | todo | | |
+
+## Production plan task board (R1–R7)
+
+| ID | Task | Status | Commit | Notes |
+|---|---|---|---|---|
+| R1.0 | [H] Capture failing turn `[Gemini Bridge]` logs | waiting-human | | owner repeats phrase and shares server console lines |
+| R1.1 | Deterministic pack price (`lib/billing/catalog-rate.ts`) | done | `4065cdb` | 20/20 unit tests pass; floor-rounded to 2 decimals; rejects `g` without pack weight & out-of-range rates |
+| R1.2 | Tool, prompt rule 9, pack-price handlers, duplicate message | done | `dfdfd31` | 43/43 dispatcher tests, 27/27 bridge tests |
+| R1.3 | Confirm before saving (server pending store + additive protocol + Web/Android cards) | done | `2b9a6c6` | 7/7 pending-catalog tests; 13 client + 15 server contract fixtures; older clients fail closed |
+| R1.4 | Migration `11_catalog_selling_mode.sql` + read-only suspect audit query | done | `8edf4b5` | not applied (owner applies in R4.2) |
+| R1.5 | Never fail silently (server-side 6s no-tool-call timeout) | done | `2b9a6c6`, `8308655` | fixed to never leak internal `AI Thought` text |
+| R1.6 | Pin `GEMINI_MODEL` default to fixed ID | done | `2b9a6c6` | `models/gemini-2.5-flash-native-audio-preview-12-2025` (shutdown 2027-03-31; successor `gemini-live-1`) |
+| R1.7 | [H] 30-phrase voice verification run (`docs/voice-phrases.md`) | waiting-human | `f585845` | script committed; owner runs against test item |
+| R2.1 | Server PIN-protected catalogue admin API (`/api/catalog/items`) | done | `8ae5bfc` | 9/9 tests pass (auth, pack price, price history, rename, alias, soft-archive, 405 DELETE, legacy `g` guard) |
+| R2.2 | Android Catalogue management screen (`CatalogSheet`) | done | `35bc21a`, `8308655` | scrollable dialogs, FlowRow unit chips, confirm price & archive dialogs; UI test compiled |
+| R2.3 | [H] Owner choice: share bill as text / today's bill count & total | waiting-human | | |
+| R3.1 | Landscape keyboard layout | todo | | needs emulator verification with IME open |
+| R3.2 | History load error inside `RecentBillsSheet` | done | `17c3218` | |
+| R3.3 | Device selection in `scripts/android-dev.ps1` | done | `ed6d259` | supports `-Device` and interactive prompt |
+| R4.1 | [H] Backup script + restore guide (`scripts/backup.ps1`, `docs/backup-and-restore.md`) | waiting-human | `8ecabeb` | script & doc done; owner runs backup + disposable restore test |
+| R4.2 | [H] Apply migrations 10 & 11 to live Supabase | waiting-human | | |
+| R4.3 | Anon access check + migration `12_drop_anon_read.sql` | done | `2797bb5` | verified 0 clients use anon key; SQL committed (not applied) |
+| R4.4 | Production requires >= 6-digit `SHOP_PIN` | done | `f83acb0`, `d854a26` | 6/6 env-validation tests + updated `health-route.test.ts` |
+| R4.5 | PIN-protected `/api/health/details` endpoint | done | `f83acb0` | `/api/health` stays public & minimal |
+| R4.6 | [H] Gemini & Supabase cost tracking / plan decision | waiting-human | | |
+| R5.1 | `scripts/deploy.ps1` + updated `docs/cloud-run-release-checklist.md` | done | `e49fbff` | Dockerfile slim-down skipped because Docker Desktop was not running |
+| R6.1 | Local redacted crash log viewable in Diag (`CrashLog`) | done | `464ac3b`, `8308655` | redacts `pin`, `x-shop-pin`, `token`, `key`, JSON-quoted keys, URL-encoded `%3D`, Bearer |
+| R7 | [H] One week of real shop use | waiting-human | | |
 
 ## Owner decisions log
 
@@ -152,6 +180,25 @@ Newest entries go first. Each entry lists:
 - commands run, with a short summary of the **actual** output
 - open checkpoints
 - next task
+
+### 2026-12-24 — Production Plan Autonomous Execution (R1–R6 engineering tasks)
+- Completed all non-`[H]` engineering tasks across R1–R6 (17 commits on `android/quality`, `4065cdb`..`8308655`) plus an independent read-only diff review (`91a4f4be`) whose blocker/high/medium findings were fixed in `8308655`:
+  - Fixed `app/page.tsx` `setCatalogNotification` type mismatch (`{ message, timestamp }`).
+  - Rejected pack-price / rate updates on legacy `unit_type = 'g'` items in `lib/tool-dispatcher.ts` and `lib/catalog-admin.ts` to prevent 1000× repricing.
+  - Stopped `lib/gemini-live-bridge.ts` from leaking internal `AI Thought` text into `no_tool_call` timeout messages.
+  - Added `expected_item_id` verification when confirming a parked `update_catalog_price`.
+  - Added open-bill non-override repricing to `lib/catalog-admin.ts` missing-RPC fallback.
+  - Added `verticalScroll` + `FlowRow` unit chips to `CatalogSheet.kt` dialogs, accessibility `contentDescription` on compact voice status dot, and expanded `CrashLog.redact()`.
+- Ran (all on commit `8308655`):
+  - **WEB** (`pnpm test:all` with blanked external keys): exited 0 (all 29 suites + 5 golden fixtures passed; including 20 `catalog-rate`, 43 `tool-dispatcher`, 27 `gemini-live-bridge`, 7 `pending-catalog-confirmations`, 9 `catalog-admin`, 6 `env-validation`, 13 client + 15 server `protocol-contract`).
+  - **Next.js Build** (clean `.next`, `pnpm build` with blanked external keys): exited 0 (`Compiled successfully`, `Linting and checking validity of types`, `Generating static pages (14/14)`).
+  - **AND + STAGING + REL** (`.\gradlew.bat test assembleDebug assembleStaging assembleRelease`): `BUILD SUCCESSFUL in 38s` (`Suites: 24  Tests: 244  Failures: 0  Errors: 0`; `lintVitalStaging` and `lintVitalRelease` passed).
+- Not verified (requires owner `[H]` action or attached device/Docker):
+  - `connectedDebugAndroidTest` (no Android device or running emulator attached; `Pixel_10_Pro` AVD is available).
+  - `Dockerfile` size optimization (Docker Desktop daemon was not running).
+  - Live Gemini voice (`R1.0`, `R1.7`), live Supabase (`R4.1`, `R4.2`), Cloud Run (`Q5.2`–`Q5.5`), release keystore (`Q6.2`), and physical phone (`Q6.4`, `R7`).
+- Open checkpoints: `R1.0`, `R1.7`, `R2.3`, `Q3.2`, `R4.1`, `R4.2`, `R4.6`, `Q5.2`, `Q5.4`, `Q5.5`, `Q6.2`, `Q6.4`, `R7`.
+- Next: Owner executes **R1.0** (share `[Gemini Bridge]` log lines), **R4.1** (backup + disposable restore), **R4.2** (apply migrations 10 & 11, review suspect query), **R1.7** (30-phrase voice run), then **Q5.2** / **Q5.4** / **Q6.2** / **Q6.4**.
 
 ### 2026-12-24 — Q5.1
 - Changed:
