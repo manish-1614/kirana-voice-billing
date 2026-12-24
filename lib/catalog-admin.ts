@@ -402,8 +402,25 @@ export async function renameCatalogItem(
     return { ok: false, status: 400, error: 'itemId and newName are required.' };
   }
 
+  // The database resolver matches aliases only, so the new name has to become one.
+  const nameAlias = cleanName.toLowerCase();
+  const likeSafe = (v: string) => v.replace(/[\\%_]/g, '\\$&');
+
   const supabase = supabaseClient !== undefined ? supabaseClient : getServerSupabase();
   if (supabase) {
+    const { data: taken } = await supabase
+      .from('item_aliases')
+      .select('item_id, items(canonical_name)')
+      .ilike('alias_text', likeSafe(nameAlias))
+      .maybeSingle();
+    if (taken && (taken as any).item_id !== params.itemId) {
+      return {
+        ok: false,
+        status: 409,
+        error: `"${cleanName}" is already a spoken name for "${(taken as any).items?.canonical_name || 'another item'}".`,
+      };
+    }
+
     const { data: dup } = await supabase
       .from('items')
       .select('id, canonical_name')
@@ -422,6 +439,19 @@ export async function renameCatalogItem(
       .maybeSingle();
     if (error) return { ok: false, status: 500, error: error.message };
     if (!updated) return { ok: false, status: 404, error: 'Item not found.' };
+    if (!taken) {
+      const { error: aliasErr } = await supabase
+        .from('item_aliases')
+        .insert({ item_id: params.itemId, alias_text: nameAlias });
+      if (aliasErr) {
+        broadcastCatalog();
+        return {
+          ok: false,
+          status: 500,
+          error: `Renamed, but voice search for "${cleanName}" could not be saved. Add it as a spoken alias.`,
+        };
+      }
+    }
     broadcastCatalog();
     return { ok: true, status: 200, data: updated };
   }
@@ -432,7 +462,13 @@ export async function renameCatalogItem(
   const dup = all.find((i) => i.id !== params.itemId && i.canonical_name.toLowerCase() === cleanName.toLowerCase());
   if (dup) return { ok: false, status: 409, error: `Item "${dup.canonical_name}" already exists.` };
 
+  const taken = all.find((i) => i.id !== params.itemId && i.aliases.some((a) => a.toLowerCase() === nameAlias));
+  if (taken) {
+    return { ok: false, status: 409, error: `"${cleanName}" is already a spoken name for "${taken.canonical_name}".` };
+  }
+
   item.canonical_name = cleanName;
+  if (!item.aliases.some((a) => a.toLowerCase() === nameAlias)) item.aliases.push(nameAlias);
   broadcastCatalog();
   return { ok: true, status: 200, data: { id: item.id, canonical_name: item.canonical_name } };
 }

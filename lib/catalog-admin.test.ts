@@ -76,6 +76,35 @@ async function runTests() {
     makeReq('PATCH', { action: 'rename', itemId, newName: 'Black Mustard Seed' })
   );
   assert.equal(renRes.status, 200);
+  assert.ok(
+    getAllCatalogItems().find((i) => i.id === itemId)?.aliases.includes('black mustard seed'),
+    'the new name must be searchable as an alias'
+  );
+  const renTaken = await PATCH(makeReq('PATCH', { action: 'rename', itemId, newName: 'Chini' }));
+  assert.equal(renTaken.status, 409, 'a name that is another item\'s alias must be refused');
+
+  // Database path: the resolver matches aliases only, so rename must write one
+  const aliasRows: any[] = [];
+  const fakeDb = {
+    from(table: string) {
+      const q: any = {
+        select: () => q,
+        ilike: () => q,
+        neq: () => q,
+        eq: () => q,
+        update: (v: any) => ((q.updated = v), q),
+        insert: async (v: any) => (aliasRows.push(v), { error: null }),
+        maybeSingle: async () =>
+          table === 'items' && q.updated ? { data: { id: 'db-1', ...q.updated }, error: null } : { data: null, error: null },
+      };
+      return q;
+    },
+  };
+  const { renameCatalogItem } = await import('./catalog-admin');
+  const dbRen = await renameCatalogItem({ itemId: 'db-1', newName: 'Kali Sarson' }, fakeDb);
+  assert.equal(dbRen.status, 200);
+  assert.deepEqual(aliasRows, [{ item_id: 'db-1', alias_text: 'kali sarson' }]);
+
   const renDup = await PATCH(
     makeReq('PATCH', { action: 'rename', itemId, newName: 'Sugar (Chini)' })
   );
