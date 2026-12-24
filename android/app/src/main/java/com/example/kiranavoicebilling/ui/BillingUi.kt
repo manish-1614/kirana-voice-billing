@@ -59,6 +59,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -663,6 +665,7 @@ private fun Header(
                             .size(10.dp)
                             .clip(CircleShape)
                             .background(HoldWaitingBlue)
+                            .semantics { contentDescription = "Voice status: ${state.voiceStatus}" }
                             .testTag("voice_status_dot"),
                     )
                 } else {

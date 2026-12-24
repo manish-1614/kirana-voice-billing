@@ -3,6 +3,8 @@ package com.example.kiranavoicebilling.ui.billing
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,7 +13,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -218,6 +222,7 @@ fun CatalogSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AddCatalogItemDialog(
     onSubmit: (name: String, priceText: String, perQty: String?, unitType: String, category: String) -> Unit,
@@ -234,7 +239,10 @@ private fun AddCatalogItemDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add catalogue item") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -256,7 +264,10 @@ private fun AddCatalogItemDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("catalog_new_per_qty"),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     units.forEach { u ->
                         FilterChip(
                             selected = unit == u,
@@ -329,7 +340,10 @@ private fun EditCatalogItemDialog(
         onDismissRequest = onDismiss,
         title = { Text(item.canonicalName) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text("Update price", style = MaterialTheme.typography.labelMedium)
                 OutlinedTextField(
                     value = price,

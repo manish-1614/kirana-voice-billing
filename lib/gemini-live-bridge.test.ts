@@ -773,8 +773,8 @@ export async function runBridgeTests() {
   t25.bridge.destroy();
   console.log('✅ Test 25 Passed: older client receives error and no silent write.');
 
-  // Test 26 (R1.5): released HOLD that gets no tool call or turnComplete times out with clear message + heard text
-  console.log('Testing Test 26: server-side no-tool-call timeout includes heard transcript...');
+  // Test 26 (R1.5): released HOLD that gets no tool call or turnComplete times out with clear message without leaking AI thoughts
+  console.log('Testing Test 26: server-side no-tool-call timeout omits AI thoughts...');
   const t26Client = new MockWs();
   const t26Gemini = new MockWs();
   const t26Bridge = new GeminiLiveBridge({
@@ -787,14 +787,14 @@ export async function runBridgeTests() {
   });
   t26Gemini.simulateIncoming({ setupComplete: {} });
   t26Bridge.startSpeech();
-  t26Gemini.simulateIncoming({ serverContent: { modelTurn: { parts: [{ text: 'gota sars' }] } } });
+  t26Gemini.simulateIncoming({ serverContent: { modelTurn: { parts: [{ text: 'INTERNAL_REASONING_SECRET' }] } } });
   t26Bridge.stopSpeech({ audioMsSent: 600, prerollMs: 300 });
   await new Promise((r) => setTimeout(r, 90));
   const t26Timeout = t26Client.sentMessages.map((m) => JSON.parse(m)).find((m) => m.type === 'tool_result' && m.status === 'no_tool_call');
   assert(Boolean(t26Timeout), 'Timeout must emit no_tool_call tool_result');
-  assert(t26Timeout.message?.includes('gota sars'), `Expected heard text in timeout message, got: ${t26Timeout.message}`);
+  assert(!t26Timeout.message?.includes('INTERNAL_REASONING_SECRET'), `Internal model thought must not leak: ${t26Timeout.message}`);
   t26Bridge.destroy();
-  console.log('✅ Test 26 Passed: timeout surfaces plain message with heard transcript.');
+  console.log('✅ Test 26 Passed: timeout surfaces plain message without leaking internal model thoughts.');
 
   // Test 27 (R1.6): default Gemini model is pinned (not a -latest alias)
   console.log('Testing Test 27: default GEMINI_MODEL is pinned...');

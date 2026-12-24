@@ -1201,7 +1201,7 @@ function isSchemaCacheMissingFunction(error: any): boolean {
  * Handler 3: update_catalog_price (with price_history audit trail)
  */
 async function handleUpdateCatalogPrice(
-  args: { item_name: string; new_price: number | string; per_quantity_text?: string },
+  args: { item_name: string; new_price: number | string; per_quantity_text?: string; expected_item_id?: string },
   context: SessionContext,
   supabase: any
 ): Promise<ToolExecutionResult> {
@@ -1233,6 +1233,20 @@ async function handleUpdateCatalogPrice(
   }
 
   const item = resolveRes.item;
+  if (args.expected_item_id && (item.id || (item as any).item_id) !== args.expected_item_id) {
+    return {
+      status: 'error',
+      message: `Item "${item.canonical_name}" changed while awaiting confirmation. Please retry.`,
+      earcon: 'warning',
+    };
+  }
+  if (String(item.unit_type || '').toLowerCase() === 'g') {
+    return {
+      status: 'error',
+      message: `"${item.canonical_name}" uses legacy unit 'g'. Convert it to 'kg' before changing its price to avoid 1000x repricing.`,
+      earcon: 'warning',
+    };
+  }
   const rateRes = resolveCatalogRate({
     priceText: args.new_price,
     perQuantityText: args.per_quantity_text,
@@ -2404,6 +2418,13 @@ export async function prepareCatalogConfirmation(
   }
 
   const item = resolveRes.item;
+  if (String(item.unit_type || '').toLowerCase() === 'g') {
+    return {
+      status: 'error',
+      message: `"${item.canonical_name}" uses legacy unit 'g'. Convert it to 'kg' before changing its price to avoid 1000x repricing.`,
+      earcon: 'warning',
+    };
+  }
   const rateRes = resolveCatalogRate({
     priceText: args?.new_price,
     perQuantityText: args?.per_quantity_text,
@@ -2490,6 +2511,7 @@ export async function confirmPendingCatalogItem(
     {
       item_name: pending.itemName,
       new_price: pending.rate,
+      expected_item_id: pending.existingItemId,
     },
     context,
     supabase

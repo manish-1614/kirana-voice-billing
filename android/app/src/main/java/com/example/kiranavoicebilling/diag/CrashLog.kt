@@ -50,7 +50,8 @@ object CrashLog {
 
     internal fun redact(text: String): String =
         text
-            .replace(Regex("(?i)(pin|x-shop-pin|token|key)\\s*[:=]\\s*[^\\s&\"']+"), "$1=<redacted>")
+            .replace(Regex("(?i)(authorization)\\s*:\\s*bearer\\s+[^\\s\"']+"), "$1: Bearer <redacted>")
+            .replace(Regex("(?i)(\"?(?:pin|x-shop-pin|token|key)\"?\\s*(?:[:=]|%3d)\\s*\"?)[^\\s&\"',}]+"), "$1<redacted>")
 
     private fun crashFile(context: Context): File = File(context.filesDir, FILE_NAME)
 }

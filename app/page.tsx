@@ -390,8 +390,8 @@ export default function KiranaBillingApp() {
               setPendingCatalogConfirmations((prev) => prev.filter((p) => p.pendingId !== msg.pendingId));
               if (msg.status === 'ok') {
                 setCatalogNotification({
-                  type: msg.action === 'update_catalog_price' ? 'update' : 'register',
                   message: msg.message || 'Catalogue updated',
+                  timestamp: Date.now(),
                 });
               } else {
                 setAmbiguityState({

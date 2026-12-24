@@ -558,10 +558,14 @@ export class GeminiLiveBridge {
         const modelCalls: { name: string; args: any; id: string }[] = [];
 
         for (const part of parts) {
+          // Capture explicit user input transcript if provided by Gemini (never model thoughts)
+          if (response.serverContent.inputTranscription?.text) {
+            this.lastTurnTranscript = String(response.serverContent.inputTranscription.text).trim();
+          }
+
           // Model text thoughts or reasoning: logged to server only, hidden from counter UI
           if (part.text) {
             console.log(`[Gemini Bridge] 💭 AI Thought: ${part.text.replace(/\n/g, ' ')}`);
-            this.lastTurnTranscript = part.text.trim();
           }
 
           // Check if function call arrived inside modelTurn

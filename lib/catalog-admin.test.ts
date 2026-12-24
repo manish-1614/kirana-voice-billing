@@ -102,7 +102,27 @@ async function runTests() {
   const delRes = await DELETE();
   assert.equal(delRes.status, 405);
 
-  console.log('✅ All 8 catalog-admin tests passed');
+  // 9. Price update on legacy 'g' item refused (prevents 1000x repricing)
+  const { addDynamicCatalogItem } = await import('./catalog-data');
+  addDynamicCatalogItem({
+    id: 'legacy-gram-item',
+    canonical_name: 'Legacy Spice Gram',
+    unit_type: 'g',
+    current_price: 20,
+    category: 'Spices',
+    aliases: ['legacy spice'],
+  });
+  const legacyRes = await PATCH(
+    makeReq('PATCH', {
+      action: 'price',
+      itemId: 'legacy-gram-item',
+      priceText: '25',
+      perQuantityText: '250g',
+    })
+  );
+  assert.equal(legacyRes.status, 400);
+
+  console.log('✅ All 9 catalog-admin tests passed');
 }
 
 runTests().catch((err) => {

@@ -232,6 +232,13 @@ export async function changeCatalogItemPrice(
     if (fetchErr || !existing) {
       return { ok: false, status: 404, error: 'Item not found.' };
     }
+    if (String(existing.unit_type || '').toLowerCase() === 'g') {
+      return {
+        ok: false,
+        status: 400,
+        error: `"${existing.canonical_name}" uses legacy unit 'g'. Convert it to 'kg' before updating price.`,
+      };
+    }
 
     const rateRes = resolveCatalogRate({
       priceText: params.priceText,
@@ -263,6 +270,39 @@ export async function changeCatalogItemPrice(
         old_price: existing.current_price,
         new_price: rateRes.rate,
       });
+
+      // Match RPC & Mode A: reprice non-override rows only when active bill is 'open'
+      if (params.activeSessionId) {
+        const { data: sess } = await supabase
+          .from('sessions')
+          .select('status')
+          .eq('id', params.activeSessionId)
+          .maybeSingle();
+        if (sess?.status === 'open') {
+          const { data: rows } = await supabase
+            .from('session_items')
+            .select('id, quantity, unit, is_price_override')
+            .eq('session_id', params.activeSessionId)
+            .eq('item_id', params.itemId)
+            .eq('is_price_override', false);
+          if (rows && rows.length > 0) {
+            const mode = (existing.selling_mode as SellingMode) || inferSellingMode(existing.unit_type, existing.category);
+            for (const r of rows) {
+              const newTotal = calculateLineTotal({
+                sellingMode: mode,
+                unit: r.unit || existing.unit_type,
+                quantity: Number(r.quantity),
+                unitPrice: rateRes.rate,
+                isPriceOverride: false,
+              });
+              await supabase
+                .from('session_items')
+                .update({ unit_price_used: rateRes.rate, line_total: newTotal })
+                .eq('id', r.id);
+            }
+          }
+        }
+      }
     }
 
     broadcastBill(params.activeSessionId);
@@ -286,6 +326,13 @@ export async function changeCatalogItemPrice(
   const item = getAllCatalogItems().find((i) => i.id === params.itemId);
   if (!item) {
     return { ok: false, status: 404, error: 'Item not found.' };
+  }
+  if (String(item.unit_type || '').toLowerCase() === 'g') {
+    return {
+      ok: false,
+      status: 400,
+      error: `"${item.canonical_name}" uses legacy unit 'g'. Convert it to 'kg' before updating price.`,
+    };
   }
 
   const rateRes = resolveCatalogRate({

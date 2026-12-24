@@ -15,12 +15,15 @@ import org.robolectric.RuntimeEnvironment
 class CrashLogTest {
     @Test
     fun redactStripsPinsAndSecrets() {
-        val raw = "GET /ws/live?pin=482193&x-shop-pin:999999&key=AIzaFake"
+        val raw = "GET /ws/live?pin=482193&x-shop-pin:999999&key=AIzaFake pin%3D555555 {\"pin\":\"777777\"} Authorization: Bearer secretTok"
         val redacted = CrashLog.redact(raw)
         assertFalse(redacted.contains("482193"))
         assertFalse(redacted.contains("999999"))
         assertFalse(redacted.contains("AIzaFake"))
-        assertTrue(redacted.contains("pin=<redacted>"))
+        assertFalse(redacted.contains("555555"))
+        assertFalse(redacted.contains("777777"))
+        assertFalse(redacted.contains("secretTok"))
+        assertTrue(redacted.contains("<redacted>"))
     }
 
     @Test
