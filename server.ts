@@ -58,8 +58,11 @@ export function validateEnvironment(isProd: boolean): { valid: boolean; errors: 
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (isProd) {
-    if (!pin || pin === '1234' || pin.trim() === '') {
+    const trimmedPin = (pin || '').trim();
+    if (!trimmedPin || trimmedPin === '1234') {
       errors.push('CRITICAL: SHOP_PIN must be set to a secure non-default PIN in production (cannot be "1234").');
+    } else if (!/^\d{6,}$/.test(trimmedPin)) {
+      errors.push('CRITICAL: SHOP_PIN must be at least 6 digits in production (R4.4).');
     }
     if (!geminiKey || geminiKey.includes('placeholder') || geminiKey.trim() === '') {
       errors.push('CRITICAL: GEMINI_API_KEY is missing or invalid in production.');
