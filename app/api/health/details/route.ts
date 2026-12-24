@@ -47,6 +47,6 @@ export async function GET(req: NextRequest) {
       geminiConfigured,
       timestamp: new Date().toISOString(),
     },
-    { status: dbStatus === 'error' ? 503 : 200 }
+    { status: healthy ? 200 : 503 }
   );
 }

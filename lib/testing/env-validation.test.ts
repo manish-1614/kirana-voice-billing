@@ -62,10 +62,11 @@ async function runTests() {
         headers: { 'x-shop-pin': '482193' },
       })
     );
-    assert.equal(ok.status, 200);
+    assert.equal(ok.status, 503, 'an unconfigured database is degraded');
     const body = await ok.json();
     assert.equal(body.geminiConfigured, true);
-    assert.equal(typeof body.db.status, 'string');
+    assert.equal(body.status, 'degraded');
+    assert.equal(body.db.status, 'unconfigured');
     assert.equal('GEMINI_API_KEY' in body, false);
 
     console.log('✅ All 6 env-validation & detailed-health tests passed');
