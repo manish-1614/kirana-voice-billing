@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
 
+// Without this the build prerenders the route and every check returns the build-time answer.
+export const dynamic = 'force-dynamic';
+
 export async function GET() {
   return NextResponse.json(
     {

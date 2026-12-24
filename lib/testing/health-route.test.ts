@@ -9,7 +9,7 @@
  * 5. Production startup validation passes when all production secrets are properly configured.
  */
 
-import { GET as healthHandler } from '../../app/api/health/route';
+import { GET as healthHandler, dynamic as healthDynamic } from '../../app/api/health/route';
 import { validateEnvironment } from '../../server';
 
 function assert(condition: boolean, msg: string) {
@@ -28,6 +28,9 @@ function isRouteExemptFromPin(pathname: string): boolean {
 
 export async function runHealthRouteTests() {
   console.log('\n--- Running Cloud Run Health & Server Hardening Tests ---');
+
+  // 0. Never prerendered: a static health route would answer with build-time data
+  assert(healthDynamic === 'force-dynamic', 'Health route must be dynamic');
 
   // 1. Health route returns 200 without PIN
   const response = await healthHandler();
