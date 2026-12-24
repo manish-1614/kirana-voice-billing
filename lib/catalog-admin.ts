@@ -604,3 +604,56 @@ export async function archiveCatalogItem(
     data: { id: item.id, canonical_name: item.canonical_name, is_active: false, archived_at: archivedAt },
   };
 }
+
+/** Archived items that can be restored (merged duplicates are not listed). */
+export async function listArchivedCatalogItems(supabaseClient?: any): Promise<CatalogAdminResult> {
+  const supabase = supabaseClient !== undefined ? supabaseClient : getServerSupabase();
+  if (supabase) {
+    const { data, error } = await supabase
+      .from('items')
+      .select('id, canonical_name, unit_type, current_price')
+      .eq('is_active', false)
+      .is('replaced_by_item_id', null)
+      .order('canonical_name');
+    if (error) return { ok: false, status: 500, error: error.message };
+    return { ok: true, status: 200, data: data || [] };
+  }
+
+  const data = getAllCatalogItems()
+    .filter((i) => i.is_active === false && !i.replaced_by_item_id)
+    .map((i) => ({ id: i.id, canonical_name: i.canonical_name, unit_type: i.unit_type, current_price: i.current_price }));
+  return { ok: true, status: 200, data };
+}
+
+/** Undoes an archive. A merged duplicate stays archived so its history is not split again. */
+export async function restoreCatalogItem(
+  params: { itemId: string },
+  supabaseClient?: any
+): Promise<CatalogAdminResult> {
+  if (!params.itemId) {
+    return { ok: false, status: 400, error: 'itemId is required.' };
+  }
+
+  const supabase = supabaseClient !== undefined ? supabaseClient : getServerSupabase();
+  if (supabase) {
+    const { data: updated, error } = await supabase
+      .from('items')
+      .update({ is_active: true, archived_at: null })
+      .eq('id', params.itemId)
+      .is('replaced_by_item_id', null)
+      .select('id, canonical_name, is_active')
+      .maybeSingle();
+    if (error) return { ok: false, status: 500, error: error.message };
+    if (!updated) return { ok: false, status: 404, error: 'No archived item to restore (merged items stay archived).' };
+    broadcastCatalog();
+    return { ok: true, status: 200, data: updated };
+  }
+
+  const item = getAllCatalogItems().find((i) => i.id === params.itemId && !i.replaced_by_item_id);
+  if (!item) return { ok: false, status: 404, error: 'No archived item to restore (merged items stay archived).' };
+  item.is_active = true;
+  item.archived_at = undefined;
+  broadcastCatalog();
+  return { ok: true, status: 200, data: { id: item.id, canonical_name: item.canonical_name, is_active: true } };
+}
+

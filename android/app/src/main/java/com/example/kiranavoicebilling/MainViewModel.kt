@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.kiranavoicebilling.core.audio.MicInputDevice
 import com.example.kiranavoicebilling.core.data.db.CatalogItemEntity
+import com.example.kiranavoicebilling.core.data.net.ArchivedCatalogItem
 import com.example.kiranavoicebilling.core.data.net.CatalogRatePreview
 import com.example.kiranavoicebilling.core.data.net.ApiException
 import com.example.kiranavoicebilling.core.data.net.RegisterAndAddRequest
@@ -414,6 +415,25 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     // Catalogue management (R2.2)
+    private val _archivedItems = MutableStateFlow<List<ArchivedCatalogItem>>(emptyList())
+    val archivedItems: StateFlow<List<ArchivedCatalogItem>> = _archivedItems
+
+    fun loadArchivedCatalogItems() {
+        launchApi(onError = { _catalogError.value = it }) { api ->
+            _catalogError.value = null
+            _archivedItems.value = api.archivedCatalogItems()
+        }
+    }
+
+    fun restoreCatalogItem(itemId: String) {
+        launchApi(onError = { _catalogError.value = it }) { api ->
+            _catalogError.value = null
+            api.restoreCatalogItem(itemId)
+            _archivedItems.value = api.archivedCatalogItems()
+            container.catalogRepo.refresh(api, force = true)
+        }
+    }
+
     fun clearCatalogError() {
         _catalogError.value = null
     }

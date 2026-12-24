@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.kiranavoicebilling.core.data.db.CatalogItemEntity
+import com.example.kiranavoicebilling.core.data.net.ArchivedCatalogItem
 import com.example.kiranavoicebilling.core.data.net.CatalogRatePreview
 import com.example.kiranavoicebilling.core.domain.format.MoneyFormat
 
@@ -74,7 +75,11 @@ fun CatalogSheet(
     onAddAlias: (itemId: String, aliasText: String, onDone: () -> Unit) -> Unit,
     onArchive: (itemId: String) -> Unit,
     onDismiss: () -> Unit,
+    archivedItems: List<ArchivedCatalogItem> = emptyList(),
+    onLoadArchived: () -> Unit = {},
+    onRestore: (itemId: String) -> Unit = {},
 ) {
+    var showArchived by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
     var showAdd by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<CatalogItemEntity?>(null) }
@@ -104,6 +109,15 @@ fun CatalogSheet(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
+                TextButton(
+                    onClick = {
+                        showArchived = true
+                        onLoadArchived()
+                    },
+                    modifier = Modifier.testTag("catalog_archived_button"),
+                ) {
+                    Text("Archived")
+                }
                 Button(
                     onClick = { showAdd = true },
                     modifier = Modifier.testTag("catalog_add_button"),
@@ -186,6 +200,38 @@ fun CatalogSheet(
                 }
             }
         }
+    }
+
+    if (showArchived) {
+        AlertDialog(
+            onDismissRequest = { showArchived = false },
+            title = { Text("Archived items") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    DialogError(error)
+                    if (archivedItems.isEmpty()) Text("Nothing is archived.")
+                    archivedItems.forEach { item ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${item.canonicalName} • ${MoneyFormat.rupees(item.currentPrice)}/${item.unitType}",
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = { onRestore(item.id) },
+                                modifier = Modifier.testTag("catalog_restore_${item.id}"),
+                            ) { Text("Restore") }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showArchived = false }) { Text("Close") }
+            },
+        )
     }
 
     if (showAdd) {

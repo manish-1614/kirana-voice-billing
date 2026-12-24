@@ -6,6 +6,8 @@ import {
   renameCatalogItem,
   addCatalogItemAlias,
   archiveCatalogItem,
+  listArchivedCatalogItems,
+  restoreCatalogItem,
 } from '@/lib/catalog-admin';
 
 function checkPin(req: NextRequest): NextResponse | null {
@@ -18,6 +20,18 @@ function checkPin(req: NextRequest): NextResponse | null {
     return NextResponse.json({ error: 'Unauthorized: Invalid Shop PIN' }, { status: 401 });
   }
   return null;
+}
+
+/** Lists archived items so they can be restored. */
+export async function GET(req: NextRequest) {
+  const denied = checkPin(req);
+  if (denied) return denied;
+
+  const res = await listArchivedCatalogItems();
+  if (!res.ok) {
+    return NextResponse.json({ error: res.error }, { status: res.status });
+  }
+  return NextResponse.json({ items: res.data });
 }
 
 export async function POST(req: NextRequest) {
@@ -78,9 +92,14 @@ export async function PATCH(req: NextRequest) {
           itemId: body.itemId,
         });
         break;
+      case 'restore':
+        res = await restoreCatalogItem({
+          itemId: body.itemId,
+        });
+        break;
       default:
         return NextResponse.json(
-          { error: 'Unknown action. Use price, rename, add_alias, or archive.' },
+          { error: 'Unknown action. Use price, rename, add_alias, archive, or restore.' },
           { status: 400 }
         );
     }

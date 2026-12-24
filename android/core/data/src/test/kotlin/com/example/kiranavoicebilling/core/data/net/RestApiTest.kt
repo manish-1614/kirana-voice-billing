@@ -112,6 +112,18 @@ class RestApiTest {
     }
 
     @Test
+    fun archivedItemsAreListedAndRestored() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"items":[{"id":"i1","canonical_name":"Old Dal","unit_type":"kg","current_price":90}]}"""))
+        server.enqueue(MockResponse().setBody("""{"item":{"id":"i1","is_active":true}}"""))
+
+        assertEquals("Old Dal", api().archivedCatalogItems().single().canonicalName)
+        assertEquals("GET", server.takeRequest().method)
+
+        api().restoreCatalogItem("i1")
+        assertTrue(server.takeRequest().body.readUtf8().contains(""""action":"restore""""))
+    }
+
+    @Test
     fun catalogAdminEndpointsSendExpectedPayloads() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(201).setBody("""{"item":{"id":"i1"}}"""))
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"item":{"id":"i1"}}"""))

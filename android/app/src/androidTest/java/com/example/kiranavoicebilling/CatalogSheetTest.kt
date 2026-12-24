@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.example.kiranavoicebilling.core.data.db.CatalogItemEntity
+import com.example.kiranavoicebilling.core.data.net.ArchivedCatalogItem
 import com.example.kiranavoicebilling.core.data.net.CatalogRatePreview
 import com.example.kiranavoicebilling.ui.billing.CatalogSheet
 import com.example.kiranavoicebilling.ui.theme.KiranaVoiceBillingTheme
@@ -28,6 +29,7 @@ class CatalogSheetTest {
     fun searchFiltersListAndPriceChangeRequiresConfirm() {
         var priceChange: Triple<String, String, String?>? = null
         var archived: String? = null
+        var restored: String? = null
 
         rule.setContent {
             KiranaVoiceBillingTheme {
@@ -45,6 +47,8 @@ class CatalogSheetTest {
                     onAddAlias = { _, _, _ -> },
                     onArchive = { archived = it },
                     onDismiss = {},
+                    archivedItems = listOf(ArchivedCatalogItem("old-1", "Old Dal", "kg", 90.0)),
+                    onRestore = { restored = it },
                 )
             }
         }
@@ -64,5 +68,9 @@ class CatalogSheetTest {
         assertNull("Archive must require dialog confirmation", archived)
         rule.onNodeWithTag("catalog_archive_confirm").performClick()
         assertEquals("item-2", archived)
+
+        rule.onNodeWithTag("catalog_archived_button").performClick()
+        rule.onNodeWithTag("catalog_restore_old-1").performClick()
+        assertEquals("old-1", restored)
     }
 }

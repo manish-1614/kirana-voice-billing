@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
                 val loadError by viewModel.loadError.collectAsStateWithLifecycle()
                 val catalogItems by viewModel.catalogItems.collectAsStateWithLifecycle()
                 val catalogError by viewModel.catalogError.collectAsStateWithLifecycle()
+                val archivedItems by viewModel.archivedItems.collectAsStateWithLifecycle()
                 val micBlocked by viewModel.micBlockedNotice.collectAsStateWithLifecycle()
 
                 var showDebug by remember { mutableStateOf(false) }
@@ -259,6 +260,9 @@ class MainActivity : ComponentActivity() {
                                     onRename = viewModel::renameCatalogItem,
                                     onAddAlias = viewModel::addCatalogItemAlias,
                                     onArchive = viewModel::archiveCatalogItem,
+                                    archivedItems = archivedItems,
+                                    onLoadArchived = viewModel::loadArchivedCatalogItems,
+                                    onRestore = viewModel::restoreCatalogItem,
                                     onDismiss = { showCatalog = false },
                                 )
                             }

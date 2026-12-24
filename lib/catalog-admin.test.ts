@@ -127,6 +127,34 @@ async function runTests() {
   assert.ok(found, 'Archived item must still exist in store (no hard-delete)');
   assert.equal(found?.is_active, false);
 
+  // 7b. Archived items are not resolvable, are listed, and can be restored
+  {
+    const { resolveItem } = await import('./item-resolver');
+    const { GET } = await import('../app/api/catalog/items/route');
+    const opts = { supabaseClient: null };
+    const gone = await resolveItem('black mustard seed', opts);
+    assert.ok(gone.status !== 'ok' || gone.item?.id !== itemId, 'archived item must not resolve');
+
+    const listed = await (await GET(makeReq('GET'))).json();
+    assert.ok(listed.items.some((i: any) => i.id === itemId), 'archived item is listed for restore');
+
+    const restored = await PATCH(makeReq('PATCH', { action: 'restore', itemId }));
+    assert.equal(restored.status, 200);
+    assert.equal((await resolveItem('black mustard seed', opts)).item?.id, itemId);
+
+    // An archived variant-group default must not be picked through the group name
+    const before = await resolveItem('namak', opts);
+    assert.equal(before.status, 'ok');
+    const defaultId = before.item!.id;
+    await PATCH(makeReq('PATCH', { action: 'archive', itemId: defaultId }));
+    const after = await resolveItem('namak', opts);
+    assert.notEqual(after.item?.id, defaultId);
+    assert.ok(!(after.item?.available_variants || []).some((v) => v.id === defaultId));
+    assert.ok(!(after.candidates || []).some((v) => v.id === defaultId));
+    await PATCH(makeReq('PATCH', { action: 'restore', itemId: defaultId }));
+    assert.equal((await resolveItem('namak', opts)).item?.id, defaultId);
+  }
+
   // 8. DELETE refused with 405
   const delRes = await DELETE();
   assert.equal(delRes.status, 405);

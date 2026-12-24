@@ -120,6 +120,17 @@ data class CatalogRatePreview(
 @Serializable
 private data class CatalogRatePreviewResponse(val preview: CatalogRatePreview)
 
+@Serializable
+data class ArchivedCatalogItem(
+    val id: String,
+    @SerialName("canonical_name") val canonicalName: String,
+    @SerialName("unit_type") val unitType: String,
+    @SerialName("current_price") val currentPrice: Double,
+)
+
+@Serializable
+private data class ArchivedCatalogResponse(val items: List<ArchivedCatalogItem>)
+
 /**
  * REST client for `/api/...` (docs/protocol.md section 4). Every call sends the shop PIN in
  * `x-shop-pin` and the `X-Client` identity header.
@@ -366,6 +377,27 @@ class RestApi(
         val url = baseUrl.toHttpUrl().newBuilder().encodedPath("/api/catalog/items").build()
         val json = buildJsonObject {
             put("action", "archive")
+            put("itemId", itemId)
+        }
+        execute(baseBuilder(url).patch(json.toString().toRequestBody(JSON_MEDIA)).build())
+    }
+
+    /** `GET /api/catalog/items` — archived items that can be restored. */
+    suspend fun archivedCatalogItems(): List<ArchivedCatalogItem> {
+        val url = baseUrl.toHttpUrl().newBuilder().encodedPath("/api/catalog/items").build()
+        val body = execute(baseBuilder(url).get().build()).body
+        return try {
+            Json { ignoreUnknownKeys = true }.decodeFromString<ArchivedCatalogResponse>(body).items
+        } catch (e: Exception) {
+            throw ApiException(null, "Unreadable archived list: ${e.message}", e)
+        }
+    }
+
+    /** `PATCH /api/catalog/items {action: "restore"}` */
+    suspend fun restoreCatalogItem(itemId: String) {
+        val url = baseUrl.toHttpUrl().newBuilder().encodedPath("/api/catalog/items").build()
+        val json = buildJsonObject {
+            put("action", "restore")
             put("itemId", itemId)
         }
         execute(baseBuilder(url).patch(json.toString().toRequestBody(JSON_MEDIA)).build())

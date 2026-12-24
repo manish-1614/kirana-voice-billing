@@ -123,7 +123,7 @@ export function attachVariantInfo(item: ResolvedItem): ResolvedItem {
   if (!group) return item;
 
   const variants: ItemVariantSummary[] = SEED_CATALOG
-    .filter((ci) => ci.variant_group_id === groupId)
+    .filter((ci) => ci.variant_group_id === groupId && ci.is_active !== false)
     .map((ci) => ({
       id: ci.id,
       canonical_name: ci.canonical_name,
@@ -168,9 +168,9 @@ function matchVariantGroup(query: string): ResolvedItem | null {
 
     if (matched) {
       const defaultItem = SEED_CATALOG.find((i) => i.id === group.default_item_id);
-      if (defaultItem) {
+      if (defaultItem && defaultItem.is_active !== false) {
         const variants: ItemVariantSummary[] = SEED_CATALOG
-          .filter((ci) => ci.variant_group_id === group.id)
+          .filter((ci) => ci.variant_group_id === group.id && ci.is_active !== false)
           .map((ci) => ({
             id: ci.id,
             canonical_name: ci.canonical_name,
@@ -239,10 +239,10 @@ export async function resolveItem(
           .eq('id', vg.default_item_id)
           .maybeSingle();
 
-        if (defaultItem) {
+        if (defaultItem && defaultItem.is_active !== false) {
           const { data: allVariants } = await supabase
             .from('items')
-            .select('id, canonical_name, unit_type, current_price')
+            .select('id, canonical_name, unit_type, current_price, is_active')
             .eq('variant_group_id', dbGroupAlias!.group_id);
 
           return {
@@ -257,7 +257,7 @@ export async function resolveItem(
               is_exact: true,
               variant_group_id: dbGroupAlias!.group_id,
               variant_group_name: vg.group_name,
-              available_variants: (allVariants || []).map((v: any) => ({
+              available_variants: (allVariants || []).filter((v: any) => v.is_active !== false).map((v: any) => ({
                 ...v,
                 is_default: v.id === defaultItem.id,
               })),
@@ -288,8 +288,9 @@ export async function resolveItem(
   // Path B: In-memory Mock Fallback using getAllCatalogItems()
   // Exact SKU match takes precedence
   const exactSku = getAllCatalogItems().find((item) =>
-    item.aliases.some((a) => a.toLowerCase().trim() === cleanQuery) ||
-    item.canonical_name.toLowerCase().trim() === cleanQuery
+    getActiveTarget(item).is_active !== false &&
+    (item.aliases.some((a) => a.toLowerCase().trim() === cleanQuery) ||
+      item.canonical_name.toLowerCase().trim() === cleanQuery)
   );
   if (exactSku) {
     const target = getActiveTarget(exactSku);
@@ -336,6 +337,7 @@ function resolveInMemory(query: string): ResolvedItem[] {
 
   for (const rawItem of getAllCatalogItems()) {
     const item = getActiveTarget(rawItem);
+    if (item.is_active === false) continue;
     for (const alias of rawItem.aliases) {
       const cleanAlias = alias.toLowerCase().trim();
       const normalizedAlias = normalizeHinglish(cleanAlias);
