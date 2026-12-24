@@ -80,7 +80,7 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | Q3.1 | Compose UI tests for every control on BillingScreen | Q2.1–Q2.7 | done | `17c3218` | `BillingScreenTest` **4/4 passed** on `Pixel_10_Pro(AVD) - 17` |
 | Q3.2 | [H] Owner runs the manual test script (Appendix A) on the emulator | Q3.1, Q1.2 | waiting-human | | |
 | Q4.1 | `staging` build type: optimized like release, debug-signed | Q3.1 | done | `e5e355c` | installed & verified in Mode A on `Pixel_10_Pro` (`docs/evidences/android/Q4.1/`): zero `SerializationException`/`ClassNotFoundException`, `Catalogue (30)` renders |
-| Q4.2 | Smoothness audit: recompositions, frame timing, list performance | Q4.1 | done | | cold start best-of-5 = **`521 ms`** (`754/673/521/624/584`); SwiftShader emulator `gfxinfo`: 256 frames, p50 22ms, p90 38ms, p99 150ms (22.66% janky) — re-measure on real phone in Q6.4 |
+| Q4.2 | Smoothness audit: recompositions, frame timing, list performance | Q4.1 | done | `38a4968` | cold start best-of-5 = **`521 ms`** (`754/673/521/624/584`); `TalkButton` callbacks wrapped in `rememberUpdatedState`; SwiftShader emulator `gfxinfo`: 256 frames, p50 22ms, p90 38ms, p99 150ms (22.66% janky) — re-measure on real phone in Q6.4 |
 | Q4.3 | Baseline Profile (optional; only if Q4.2 shows slow start or jank) | Q4.2 | todo | | |
 | Q5.1 | Docker image fixes (D1–D3) and a local image build | Q0.2 | done | `6e37d49` | `node:22-alpine`, `pnpm@11.8.0`, `next.config.mjs`+`tsconfig.json`+`pnpm-workspace.yaml` in runner, `kirana-server:local` `807MB` |
 | Q5.2 | [H] Owner decisions: min-instances, region, Supabase plan | Q5.1 | waiting-human | | |
@@ -108,7 +108,7 @@ Tasks marked **[H]** need the owner. Each commit hash links a task to its commit
 | R2.1 | Server PIN-protected catalogue admin API (`/api/catalog/items`) | done | `8ae5bfc` | 9/9 tests pass (auth, pack price, price history, rename, alias, soft-archive, 405 DELETE, legacy `g` guard) |
 | R2.2 | Android Catalogue management screen (`CatalogSheet`) | done | `35bc21a`, `8308655` | scrollable dialogs, FlowRow unit chips, confirm price & archive dialogs; UI test compiled |
 | R2.3 | [H] Owner choice: share bill as text / today's bill count & total | waiting-human | | |
-| R3.1 | Landscape keyboard layout | todo | | needs emulator verification with IME open |
+| R3.1 | Landscape keyboard layout | done | `38a4968` | collapses redundant `Header`/`subtotalBand` when `imeVisible && screenHeightDp < 550`; before/after verified on `Pixel_10_Pro` (`docs/evidences/android/R3.1/`); note Gboard covers ~65% of height so full bill/suggestions need scrolling or portrait |
 | R3.2 | History load error inside `RecentBillsSheet` | done | `17c3218` | |
 | R3.3 | Device selection in `scripts/android-dev.ps1` | done | `ed6d259` | supports `-Device` and interactive prompt |
 | R4.1 | [H] Backup script + restore guide (`scripts/backup.ps1`, `docs/backup-and-restore.md`) | waiting-human | `8ecabeb` | script & doc done; owner runs backup + disposable restore test |
