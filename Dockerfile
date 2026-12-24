@@ -14,7 +14,8 @@ RUN pnpm install --frozen-lockfile
 FROM base AS prod-deps
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile --prod
+# The SWC compiler is only needed by `next build`
+RUN pnpm install --frozen-lockfile --prod && rm -rf node_modules/.pnpm/@next+swc-*
 
 # Stage 2: Build Next.js application
 FROM base AS builder

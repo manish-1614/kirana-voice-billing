@@ -462,6 +462,6 @@ Newest entries go first. Each entry lists:
 - S2.1 done: test type errors fixed; `test:all` starts with `tsc --noEmit`.
 - S2.2 done: `/api/health/details` returns 503 when degraded, including an unconfigured database.
 - S2.3 done: checklist rewritten (real migration names, `kirana-server`, first-time setup), `.gcloudignore` added. Reviewed against `scripts/deploy.ps1` (dry run). The `gcloud` setup commands have not been run.
-- S2.4 **not verified**: Dockerfile ships production dependencies only, but the image has not been built (Docker Desktop not running). A production-only install on Windows served the page and API; `node_modules` was 163 MB there without the build-only SWC binary. The Dockerfile does not yet delete that binary; measure the image first.
+- S2.4 **not verified**: Dockerfile ships production dependencies only, but the image has not been built (Docker Desktop not running). A production-only install on Windows served the page and API; The Dockerfile also deletes the build-only SWC binary; without it `node_modules` was 163 MB there and still served.
 - S2.5 done: dev server uses `.next-dev`; a `pnpm build` while it ran left it working.
 - Found and fixed: production served `/api/health` frozen at build time; the server database client ignored `SUPABASE_URL`.
