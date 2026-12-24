@@ -110,9 +110,12 @@ Before promoting traffic to the new revision, verify that all ordered SQL migrat
 11. `11_catalog_selling_mode.sql` — Default `kg` items (non-Oils) to `loose_weight` in `register_catalog_item` + read-only suspect audit query
 12. `12_drop_anon_read.sql` — Drop unused anon SELECT policies (after verifying no client uses anon key)
 13. `13_revoke_merge.sql` — Revoke public/anon execute on `merge_catalog_items`
+14. `14_fix_ambiguous_columns.sql` — Fix "column reference is ambiguous" in adding an item and changing a price. Apply before 12.
+
+A database that has only `01_init.sql` can instead run `supabase/upgrade-from-01.sql` once: all of the above in one transaction, without the sample items of 02.
 
 > [!IMPORTANT]
-> Take a backup first (`scripts/backup.ps1` → external folder). Never re-apply or modify migrations `01` through `09`. Only apply new additive migrations `10` to `13`.
+> Take a backup first (`scripts/backup.ps1` → external folder). Never re-apply or modify migrations `01` through `09`. Only apply new additive migrations `10` to `14`.
 
 ---
 
@@ -139,4 +142,4 @@ If an unforeseen defect is detected in production:
    ```powershell
    .\scripts\deploy.ps1 -ProjectId YOUR_GCP_PROJECT -RollbackRevision PREVIOUS_REVISION
    ```
-2. No database rollback is planned. Migrations `10` to `13` only change functions, defaults and access policies.
+2. No database rollback is planned. Migrations `10` to `14` only change functions, defaults and access policies.

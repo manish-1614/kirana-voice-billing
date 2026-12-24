@@ -465,3 +465,9 @@ Newest entries go first. Each entry lists:
 - S2.4 done: image built and run locally with fake settings; 807 MB → 454 MB. Health live, page 200, detailed health 503 (database unreachable, as expected), no PIN → 401, runs as `node`, no `.env` file inside. Not tried against the real database or voice service.
 - S2.5 done: dev server uses `.next-dev`; a `pnpm build` while it ran left it working.
 - Found and fixed: production served `/api/health` frozen at build time; the server database client ignored `SUPABASE_URL`.
+
+### 2026-12-24 — Live database upgrade prepared (not yet applied)
+- The live database has only `01_init.sql` plus the seed and 48 bills; 02–13 were never applied.
+- Added `supabase/upgrade-from-01.sql` (one transaction, no sample items).
+- Rehearsed on a throwaway local PostgreSQL 18 with stand-ins for Supabase roles, using 01, the seed and made-up bills.
+- Found and fixed: `register_catalog_item`, `register_catalog_item_and_add_line` and `update_item_catalog_price` failed every call with "column reference is ambiguous" (migration 14).
