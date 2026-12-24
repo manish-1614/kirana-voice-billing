@@ -50,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -254,7 +256,9 @@ fun BillingScreen(
     val subtotal = lines.sumOf { it.lineTotal }
     val isFinalized = state.isFinalized
     val voiceOnline = state.connection == Connection.Connected && state.geminiConfigured
-    val showTalkDock = !WindowInsets.isImeVisible || state.holding
+    val imeVisible = WindowInsets.isImeVisible
+    val compactHeightIme = imeVisible && LocalConfiguration.current.screenHeightDp < 550
+    val showTalkDock = !imeVisible || state.holding
     val notice = state.ptt.notice
     LaunchedEffect(notice) {
         if (notice != null) {
@@ -270,14 +274,16 @@ fun BillingScreen(
         )
 
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).imePadding()) {
-            Header(
-                state = state,
-                compact = !twoPane,
-                micDevices = micDevices,
-                selectedMicKey = selectedMicKey,
-                onSelectMic = onSelectMic,
-                onOpenDebug = onOpenDebug,
-            )
+            if (!compactHeightIme) {
+                Header(
+                    state = state,
+                    compact = !twoPane,
+                    micDevices = micDevices,
+                    selectedMicKey = selectedMicKey,
+                    onSelectMic = onSelectMic,
+                    onOpenDebug = onOpenDebug,
+                )
+            }
 
             if (state.updateRequired) {
                 Surface(
@@ -420,7 +426,7 @@ fun BillingScreen(
                 ) {
                     Column(
                         Modifier.weight(1.25f).fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compactHeightIme) 4.dp else 10.dp),
                     ) {
                         state.session?.let { s ->
                             CustomerNameField(
@@ -432,8 +438,10 @@ fun BillingScreen(
                         }
                         bannersContent()
                         ledgerCard(Modifier.weight(1f).heightIn(min = 0.dp))
-                        subtotalBand()
-                        Spacer(Modifier.height(8.dp))
+                        if (!compactHeightIme) {
+                            subtotalBand()
+                            Spacer(Modifier.height(8.dp))
+                        }
                     }
                     VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Column(
@@ -795,6 +803,9 @@ internal fun TalkButton(
     onRelease: (Int) -> Unit,
     onPointerCancel: (Int) -> Unit,
 ) {
+    val currentOnPress by rememberUpdatedState(onPress)
+    val currentOnRelease by rememberUpdatedState(onRelease)
+    val currentOnPointerCancel by rememberUpdatedState(onPointerCancel)
     val targetWidth = if (holding) 232.dp else 96.dp
     val targetHeight = if (holding) 74.dp else 96.dp
     val targetCorner = if (holding) 20.dp else 48.dp
@@ -855,7 +866,7 @@ internal fun TalkButton(
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
                         val id = down.id.value.toInt()
-                        if (!onPress(id)) {
+                        if (!currentOnPress(id)) {
                             waitForUpOrCancellation()
                             return@awaitEachGesture
                         }
@@ -866,17 +877,17 @@ internal fun TalkButton(
                                 when {
                                     change == null || !change.pressed && !change.changedToUpIgnoreConsumed() -> {
                                         ended = true
-                                        onPointerCancel(id)
+                                        currentOnPointerCancel(id)
                                     }
                                     change.changedToUpIgnoreConsumed() -> {
                                         ended = true
-                                        if (change.isConsumed) onPointerCancel(id) else onRelease(id)
+                                        if (change.isConsumed) currentOnPointerCancel(id) else currentOnRelease(id)
                                     }
                                     else -> change.consume()
                                 }
                             }
                         } finally {
-                            if (!ended) onPointerCancel(id)
+                            if (!ended) currentOnPointerCancel(id)
                         }
                     }
                 },
